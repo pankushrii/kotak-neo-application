@@ -4,7 +4,11 @@ import { ApiClient } from "../apiClient";
 export function PlaceOrderForm({ onOrderPlaced }) {
   // --- Core Form State ---
   const [symbol, setSymbol] = useState("");
-  const [qty, setQty] = useState(1);
+  
+  // --- LOT LOGIC STATE ---
+  const [lots, setLots] = useState(1);
+  const [lotSize, setLotSize] = useState(65); // Defaults to NIFTY
+  
   const [side, setSide] = useState("BUY");
   const [product, setProduct] = useState("CNC");
   
@@ -22,7 +26,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   const [optionIndex, setOptionIndex] = useState("NIFTY");
   const [spotPrice, setSpotPrice] = useState(25000); 
   const [chainData, setChainData] = useState([]);
-  const [activeExpiry, setActiveExpiry] = useState(null); // New state for tabs
+  const [activeExpiry, setActiveExpiry] = useState(null); 
 
   // --- Search & Suggestion State ---
   const [suggestions, setSuggestions] = useState([]);
@@ -139,17 +143,20 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         ? chainData.find(o => o.trdSymbol === symbol) 
         : suggestions.find(o => o.trdSymbol === symbol);
 
+      // --- CALCULATE TOTAL QUANTITY ---
+      const totalQuantity = Number(lots) * Number(lotSize);
+
       const res = await ApiClient.placeOrder({
         trading_symbol: symbol.trim(),
         pSymbol: selected?.pSymbol,
-        quantity: Number(qty),
+        quantity: totalQuantity, // Pass the multiplied quantity
         side,
         product,
         priceType,
         price: priceType === "MKT" ? 0 : Number(price),
         ltp
       });
-      setMessage({ text: `Order placed successfully! ID: ${res.data?.success?.NSE?.orderId || 'Confirmed'}`, type: "success" });
+      setMessage({ text: `Order placed successfully! ID: ${res.data?.success?.NSE?.orderId || res.data?.success?.BSE?.orderId || 'Confirmed'}`, type: "success" });
       if (onOrderPlaced) onOrderPlaced(res);
     } catch (e) {
       setMessage({ text: e?.response?.data?.error || e.message || "Order failed.", type: "error" });
@@ -167,13 +174,26 @@ export function PlaceOrderForm({ onOrderPlaced }) {
           <div className="mode-toggle">
             <button 
               className={viewMode === "SEARCH" ? "active" : ""} 
-              onClick={() => { setViewMode("SEARCH"); setSymbol(""); setShowSuggestions(false); }}
+              onClick={() => { 
+                setViewMode("SEARCH"); 
+                setSymbol(""); 
+                setShowSuggestions(false);
+                setLotSize(1); // Default to 1 for equity search
+              }}
             >
               Search Stocks
             </button>
             <button 
               className={viewMode === "OPTION_CHAIN" ? "active" : ""} 
-              onClick={() => { setViewMode("OPTION_CHAIN"); setProduct("NRML"); setSymbol(""); }}
+              onClick={() => { 
+                setViewMode("OPTION_CHAIN"); 
+                setProduct("NRML"); 
+                setSymbol(""); 
+                // Restore lot size based on current selected index
+                if(optionIndex === "NIFTY") setLotSize(65);
+                else if(optionIndex === "BANKNIFTY") setLotSize(30);
+                else if(optionIndex === "SENSEX") setLotSize(20);
+              }}
             >
               Option Chain
             </button>
@@ -214,13 +234,17 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                     setOptionIndex(selected); 
                     setSymbol(""); 
                     setLtp(null);
-                    // Updated to handle SENSEX default pricing dynamically
+                    
+                    // --- AUTO UPDATE SPOT PRICE AND LOT SIZE ---
                     if (selected === "BANKNIFTY") {
                       setSpotPrice(60000);
+                      setLotSize(30);
                     } else if (selected === "SENSEX") {
                       setSpotPrice(75000);
+                      setLotSize(20);
                     } else {
                       setSpotPrice(25000);
+                      setLotSize(65);
                     }
                   }}>
                     <option value="NIFTY">NIFTY</option>
@@ -234,7 +258,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                 </div>
               </div>
               
-              {/* --- NEW T-QUOTE OPTION CHAIN UI --- */}
+              {/* --- T-QUOTE OPTION CHAIN UI --- */}
               {chainData.length > 0 ? (
                 <div className="option-chain-ui">
                   <div className="expiry-tabs">
@@ -297,10 +321,21 @@ export function PlaceOrderForm({ onOrderPlaced }) {
             </div>
           )}
 
-          {/* Section 2: Order Details */}
-          <div className="form-row">
-            <label>Quantity</label>
-            <input type="number" value={qty} onChange={(e) => setQty(e.target.value)} min="1" />
+          {/* Section 2: Order Details - UPDATED FOR LOTS */}
+          <div className="form-row" style={{ gap: '2px' }}>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <div className="form-row" style={{ flex: 1 }}>
+                <label>Number of Lots</label>
+                <input type="number" value={lots} onChange={(e) => setLots(e.target.value)} min="1" />
+              </div>
+              <div className="form-row" style={{ flex: 1 }}>
+                <label>Lot Size</label>
+                <input type="number" value={lotSize} onChange={(e) => setLotSize(e.target.value)} min="1" />
+              </div>
+            </div>
+            <div style={{ fontSize: '11px', color: '#9ca3af', textAlign: 'right', marginTop: '4px', paddingRight: '4px' }}>
+              Total Quantity: <strong style={{color: '#10b981'}}>{Number(lots) * Number(lotSize)}</strong>
+            </div>
           </div>
 
           <div className="form-row">
