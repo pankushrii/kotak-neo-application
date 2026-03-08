@@ -39,6 +39,25 @@ function sessionHeadersOrThrow(session) {
 
 // --- Scrip Master Utilities ---
 
+function extractStringsDeep(x, out) {
+  if (!x) return;
+  if (typeof x === "string") { out.push(x); return; }
+  if (Array.isArray(x)) { for (const v of x) extractStringsDeep(v, out); return; }
+  if (typeof x === "object") { for (const k of Object.keys(x)) extractStringsDeep(x[k], out); }
+}
+
+// Updated to grab both BSE and NSE files for Option Chains
+function findAllFoScripUrls(candidates, baseUrl) {
+  return candidates.filter(u => {
+    const s = String(u).toLowerCase();
+    // Fetch NSE and BSE derivatives files
+    return s.includes("nse_fo") || s.includes("nfo") || s.includes("bse_fo") || s.includes("bfo");
+  }).map(u => {
+    const s = String(u).trim();
+    return s.startsWith("http") ? s : `${baseUrl.replace(/\/$/, "")}/${s.replace(/^\//, "")}`;
+  });
+}
+
 function chooseBestScripFileUrl(candidates, baseUrl, isOptionChain) {
   const urls = candidates.filter(Boolean).map(u => {
     const s = String(u).trim();
@@ -47,18 +66,10 @@ function chooseBestScripFileUrl(candidates, baseUrl, isOptionChain) {
   });
 
   if (isOptionChain) {
-    // Priority for nse_fo.csv for derivatives
     const foFile = urls.find(u => /nse_fo/i.test(u) || /nfo/i.test(u));
     if (foFile) return foFile;
   }
   return urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0];
-}
-
-function extractStringsDeep(x, out) {
-  if (!x) return;
-  if (typeof x === "string") { out.push(x); return; }
-  if (Array.isArray(x)) { for (const v of x) extractStringsDeep(v, out); return; }
-  if (typeof x === "object") { for (const k of Object.keys(x)) extractStringsDeep(x[k], out); }
 }
 
 /**
@@ -72,7 +83,7 @@ function parseScripMasterCsv(csvText, isOptionChain) {
   const iTrd = header.findIndex(h => /trdSym|pTrdSymbol|trading_symbol/i.test(h));
   const iName = header.findIndex(h => /pSymbolName|name|pDesc/i.test(h));
   const iInst = header.findIndex(h => /pInstType|instrument_type/i.test(h));
-  const iToken = header.indexOf("pScripRefKey"); // This is your Token
+  const iToken = header.indexOf("pScripRefKey");
   const iExch = header.indexOf("pExchSeg");
   const iPSymbol = header.indexOf("pSymbol");
 
@@ -81,13 +92,10 @@ function parseScripMasterCsv(csvText, isOptionChain) {
     const trdSymbol = cols[iTrd] || "";
     const instType = iInst >= 0 ? cols[iInst] : "";
     
-
-    // If fetching Options, only keep Index Options (OPTIDX)
     if (isOptionChain && instType !== "OPTIDX") return null;
 
     let expiry = "";
     if (isOptionChain && trdSymbol) {
-      // Extract expiry date code from symbol (e.g., 25N11 from NIFTY25N11...)
       const match = trdSymbol.match(/\d{2}[A-Z1-9]{3}/);
       expiry = match ? match[0] : "";
     }
@@ -96,10 +104,10 @@ function parseScripMasterCsv(csvText, isOptionChain) {
       trdSymbol,
       name: cols[iName] || "",
       expiry,
-      exchSeg: cols[iExch] || (isOptionChain ? "nse_fo" : "nse_cm"),
+      // If the URL or data indicates BSE, tag it correctly, otherwise default NSE
+      exchSeg: cols[iExch] || (trdSymbol.includes("BSX") ? "bse_fo" : "nse_fo"),
       token: cols[iToken] || "",
       pSymbol: cols[iPSymbol] || ""
-      
     };
   }).filter(r => r !== null && r.trdSymbol);
 }
@@ -121,58 +129,39 @@ async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false
   const filePathsUrl = `${baseUrl}/script-details/1.0/masterscrip/file-paths`;
   const filePathsResp = await axios.get(filePathsUrl, { headers });
   console.log("fetchMasterScripCsvAndCache Filepathresp");
+  
   const candidates = [];
   extractStringsDeep(filePathsResp.data, candidates);
-  const chosenUrl = chooseBestScripFileUrl(candidates, baseUrl, isOptionChain);
+  
+  // Use the updated function to grab both NSE and BSE files
+  const urls = isOptionChain ? findAllFoScripUrls(candidates, baseUrl) : [chooseBestScripFileUrl(candidates, baseUrl, false)];
 
-  const dl = await axios.get(chosenUrl, { responseType: "arraybuffer", timeout: 120000 });
-  let bin = Buffer.from(dl.data);
-  let csvText = /\.gz$/i.test(chosenUrl) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
+  let allRows = [];
+  for (const url of urls) {
+    try {
+      console.log(`📥 Fetching Scrip File: ${url}`);
+      const dl = await axios.get(url, { responseType: "arraybuffer", timeout: 120000 });
+      let bin = Buffer.from(dl.data);
+      let csvText = /\.gz$/i.test(url) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
+      
+      const rows = parseScripMasterCsv(csvText, isOptionChain);
+      allRows = [...allRows, ...rows];
+    } catch (err) {
+      console.error(`⚠️ Failed to fetch ${url}:`, err.message);
+    }
+  }
 
-  // Call the newly defined parser
-  const rows = parseScripMasterCsv(csvText, isOptionChain);
   SCRIP_CACHE = { 
     updatedAt: now, 
-    rows, 
+    rows: allRows, 
     type: targetType, 
-    meta: { sourceUrl: chosenUrl, count: rows.length } 
+    meta: { count: allRows.length } 
   };
   return SCRIP_CACHE;
 }
 
-
-/**
- * Helper to convert NSE symbol date strings to Date objects
- * Formats handled: 
- * - Monthly: 26MAR (Year 26, Month MAR)
- * - Weekly: 26312 (Year 26, Month 3, Day 12)
- */
-function parseExpiry(trdSymbol, indexName) {
-  const datePart = trdSymbol.replace(indexName.toUpperCase(), "").match(/^[A-Z0-9]{5}/)?.[0];
-  if (!datePart) return new Date(2099, 0, 1);
-
-  const year = 2000 + parseInt(datePart.substring(0, 2));
-  
-  // Weekly Format: 26312 (Year 26, Month 3, Day 12)
-  if (/^\d{5}$/.test(datePart)) {
-    const month = parseInt(datePart.substring(2, 3), 16) - 1; // Handle Oct(O), Nov(N), Dec(D) if hex
-    const day = parseInt(datePart.substring(3, 5));
-    return new Date(year, month, day);
-  }
-
-  // Monthly Format: 26MAR (Year 26, Month MAR)
-  const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-  const monthStr = datePart.substring(2, 5);
-  const monthIdx = months.indexOf(monthStr);
-  
-  // Monthly expiries are usually the last Thursday
-  return new Date(year, monthIdx, 28); 
-}
-
-
 /**
  * Helper to parse the 7-char date (e.g., 17MAR26 or 10MAR26) 
- * located in the middle of your token string.
  */
 function parseExpiryFromToken(tokenStr) {
   const match = tokenStr.match(/(\d{2})([A-Z]{3})(\d{2})/);
@@ -200,38 +189,35 @@ app.get("/api/option-chain", async (req, res) => {
     today.setHours(0, 0, 0, 0);
 
     const processed = cache.rows.map((r) => {
-      // 1. Strict Name Match (NIFTY only, no NIFTYNXT50)
-      if (r.name !== symbol.toUpperCase()) return null;
+      const rowName = (r.name || "").toString().toUpperCase();
+      const targetName = symbol.toUpperCase();
+
+      // Handle standard NSE names and SENSEX/BSX variations
+      const isMatch = rowName === targetName || 
+                     (targetName === "SENSEX" && (rowName === "BSX" || rowName === "BSE SENSEX"));
+
+      if (!isMatch) return null;
 
       const tokenStr = (r.token || "").toUpperCase();
       
-      /**
-       * 2. The Extraction Regex
-       * (\\d{2}[A-Z]{3}\\d{2}) -> Captures the date (17MAR26)
-       * (\\d+)                 -> Captures the strike (23050)
-       * (\\.00)?               -> Handles the decimal if present
-       * (CE|PE)$               -> Captures the side at the very end
-       */
       const match = tokenStr.match(/(\d{2}[A-Z]{3}\d{2})(\d+)(?:\.\d+)?(CE|PE)$/);
       
       if (!match) return null;
 
       const strikeValue = parseFloat(match[2]);
       
-      // 3. Strike Range Check
       if (strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
 
       return {
         ...r,
         strike: strikeValue,
         type: match[3],
-        dateObj: parseExpiryFromToken(match[1]) // Parse the extracted date "17MAR26"
+        dateObj: parseExpiryFromToken(match[1]) 
       };
     }).filter(Boolean);
 
     console.log(`✅ [Step 1] Rows passing Name/Strike/Regex: ${processed.length}`);
 
-    // 4. Expiry Filter and "Next 2" Logic
     const futureRows = processed
       .filter(r => r.dateObj.getTime() >= today.getTime())
       .sort((a, b) => a.dateObj - b.dateObj);
@@ -249,13 +235,11 @@ app.get("/api/option-chain", async (req, res) => {
   }
 });
 
-
 app.post("/api/auth/login", async (req, res) => {
   try {
     const data = await loginWithTotp(req.body.totp);
     console.log("Data while login",data);
     const opt = { httpOnly: true, secure: true, sameSite: "none", maxAge: 24 * 60 * 60 * 1000 };
-    // res.cookie("sessionToken", data.sessionToken, opt);
     res.cookie("sessionToken", data.token || data.sessionToken, opt);
     res.cookie("baseUrl", data.baseUrl, opt);
     res.cookie("sessionSid", data.sid || "none", opt);
@@ -287,26 +271,20 @@ app.post("/api/get-strike-prices", async (req, res) => {
     const session = getSessionFromReq(req);
     const headers = sessionHeadersOrThrow(session);
 
-    // 1. Official v2 Path from settings.py
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
     const fullUrl = `${cleanBaseUrl}/quotes/v1/quotes`;
 
     console.log("🌐 [LTP Request] URL:", fullUrl);
     
-    // 2. Format payload exactly as the v2 SDK does
-    // It requires 'quote_type' to be sent to get LTP
     const payload = {
       instrumentTokens: instrumentTokens.map(t => ({
         instrumentToken: String(t.instrument_token || t.instrumentToken),
         exchangeSegment: t.exchange_segment || t.exchangeSegment
       })),
-      quoteType: "ltp" // This tells the API to return the Last Traded Price
+      quoteType: "ltp" 
     };
 
     const response = await axios.post(fullUrl, payload, { headers });
-
-    // 3. The response structure for v2 is usually { "data": [ ... ] }
-    // but Kotak sometimes nests it under "message"
     res.json(response.data);
 
   } catch (err) {
@@ -318,23 +296,20 @@ app.post("/api/get-strike-prices", async (req, res) => {
   }
 });
 
-// Ensure this specific route exists
 app.post("/api/place-order", async (req, res) => {
   try {
     const session = getSessionFromReq(req);
-    const orderData = req.body; // {trading_symbol, quantity, side, product}
+    const orderData = req.body; 
 
     console.log("🍪 [Incoming Cookies]:", JSON.stringify(req.cookies));
-
-  // LOG 2: Check parsed session object
-  console.log("👤 [Parsed Session]:", {
-    hasToken: !!session.sessionToken,
-    hasBaseUrl: !!session.baseUrl,
-    sid: session.sessionSid || 'none'
-  });
+    console.log("👤 [Parsed Session]:", {
+      hasToken: !!session.sessionToken,
+      hasBaseUrl: !!session.baseUrl,
+      sid: session.sessionSid || 'none'
+    });
     console.log("📦 [API]: Placing order for", orderData.trading_symbol);
     
-    // Call your Kotak Client logic
+    // Call Kotak Client logic
     const result = await placeOrder(orderData, session);
     console.log("📦 [API]: Placing order Results", result);
     res.json(result);
@@ -347,7 +322,6 @@ app.post("/api/place-order", async (req, res) => {
 
 app.get("/api/get-ltp", async (req, res) => {
   try {
-    // Frontend should pass: ?pSymbol=62926&exchange=nse_fo
     const { pSymbol, exchange = "nse_fo" } = req.query;
     const session = getSessionFromReq(req);
     const headers = sessionHeadersOrThrow(session);
@@ -356,7 +330,6 @@ app.get("/api/get-ltp", async (req, res) => {
       return res.status(400).json({ error: "pSymbol query parameter is required" });
     }
 
-    // Dynamic URL construction based on your discovery
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
     const fullUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exchange}|${pSymbol}/ltp`;
 
@@ -381,19 +354,14 @@ app.get("/api/positions", async (req, res) => {
     const session = getSessionFromReq(req);
     const headers = sessionHeadersOrThrow(session);
     
-    // Construct and log the URL
-    const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
-    const url = `${cleanBaseUrl}/quick/user/positions`;
+    const url = `https://napi.kotaksecurities.com/portfolio/v1/positions`;
     
     console.log("📂 [Positions] Fetching from:", url+ "Headers ",headers);
-    // console.log("🔑 [Positions] Headers:", JSON.stringify(headers)); // Uncomment for deep auth debugging
 
     const response = await axios.get(url, { headers });
     
-    // LOG: See the raw structure to find where 'positions' live
     console.log("📥 [Positions] Raw Response Keys:", Object.keys(response.data));
 
-    // Kotak Neo sometimes uses 'data', sometimes 'success' inside a 'message'
     const positions = response.data?.data || 
                       response.data?.success || 
                       response.data?.message || [];
@@ -402,7 +370,6 @@ app.get("/api/positions", async (req, res) => {
     
     res.json(positions);
   } catch (err) {
-    // Detailed Error Logging
     if (err.response) {
       console.error("❌ [Positions API Error] Status:", err.response.status);
       console.error("❌ [Positions API Error] Body:", JSON.stringify(err.response.data));
@@ -417,10 +384,8 @@ app.get("/api/positions", async (req, res) => {
 app.get("/api/debug-cache", async (req, res) => {
   try {
     const session = getSessionFromReq(req);
-    // Force a fresh fetch if you want to be 100% sure
     const cache = await fetchMasterScripCsvAndCache(false, session, true);
     
-    // Slice the first 10 rows
     const firstTen = cache.rows.slice(0, 200);
     
     console.log("🐞 [Debug] Total Rows in Cache:", cache.rows.length);
