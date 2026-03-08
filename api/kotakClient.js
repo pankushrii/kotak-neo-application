@@ -127,23 +127,26 @@ async function placeOrder(uiPayload,session) {
   const url = `${baseUrl}/quick/order/rule/ms/place`;
 
   // Map UI payload to exact Kotak V2 requirements
-// 1. Build the jData object exactly as per your working structure
-  const jData = {
-    am: 'NO',
-    dq: '0',
-    es: uiPayload.trading_symbol.includes("NIFTY") ? "nse_fo" : "nse_cm",
-    mp: '0',
-    pc: uiPayload.product || 'NRML',
-    pf: 'N',
-    pr: '108', // 0 for MKT orders
-    pt: 'L',
-    qt: "65",
-    rt: 'DAY',
-    tp: '0',
-    ts: uiPayload.trading_symbol,
-    tt: uiPayload.side === "BUY" ? "B" : "S", // 'B' or 'S'
-  };
+const isBseOption = uiPayload.trading_symbol.includes("SENSEX") || uiPayload.trading_symbol.includes("BSX");
+const isNseOption = uiPayload.trading_symbol.endsWith("CE") || uiPayload.trading_symbol.endsWith("PE");
 
+const jData = {
+  am: 'NO', 
+  dq: '0',  
+  // Dynamically route SENSEX to BSE, other options to NSE, and stocks to NSE Cash
+  es: isBseOption ? "bse_fo" : (isNseOption ? "nse_fo" : "nse_cm"),
+  mp: '0',  
+  pc: uiPayload.product || 'NRML', 
+  pf: 'N',
+  pr: uiPayload.priceType === "MKT" ? "0" : String(uiPayload.price), 
+  pt: uiPayload.priceType === "MKT" ? "MKT" : "L", 
+  qt: String(uiPayload.quantity), 
+  rt: 'DAY', 
+  tp: '0',   
+  ts: uiPayload.trading_symbol,
+  tt: uiPayload.side === "BUY" ? "B" : "S", 
+};
+  
   // 2. Handle Bracket Order (BO) fields if necessary
   if (uiPayload.orderType === 'BO') {
     jData.sot = 'LIMIT';
