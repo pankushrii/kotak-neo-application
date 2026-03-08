@@ -22,7 +22,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   const [optionIndex, setOptionIndex] = useState("NIFTY");
   const [spotPrice, setSpotPrice] = useState(25000); 
   const [chainData, setChainData] = useState([]);
-  const [strikeFilter, setStrikeFilter] = useState("");
+  const [activeExpiry, setActiveExpiry] = useState(null); // New state for tabs
 
   // --- Search & Suggestion State ---
   const [suggestions, setSuggestions] = useState([]);
@@ -67,7 +67,17 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     fetchChain();
   }, [optionIndex, viewMode, spotPrice]);
 
-// 3. Live LTP Fetching
+  // Auto-select the first available expiry date when chainData loads
+  useEffect(() => {
+    if (chainData.length > 0) {
+      const uniqueDates = [...new Set(chainData.map(o => new Date(o.dateObj).getTime()))].sort((a, b) => a - b);
+      setActiveExpiry(uniqueDates[0]);
+    } else {
+      setActiveExpiry(null);
+    }
+  }, [chainData]);
+
+  // 3. Live LTP Fetching
   useEffect(() => {
     if (!symbol) {
       setLtp(null);
@@ -89,7 +99,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         setLtp("...");
         const res = await ApiClient.getPrice(selectedOpt.pSymbol, selectedOpt.exchSeg || "nse_fo");
         
-        // Extracting from Kotak's success[0].ltp structure
         const latestPrice = res?.success?.[0]?.ltp || res?.data?.[0]?.ltp || res?.[0]?.ltp;
 
         if (latestPrice) {
@@ -106,22 +115,38 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     fetchPrice();
   }, [symbol, chainData, suggestions, viewMode]);
 
-  const filteredChain = chainData.filter(opt => 
-    opt.trdSymbol.toLowerCase().includes(strikeFilter.toLowerCase())
-  );
+  // Helper to group Option Chain data into T-Quote layout
+  const getStructuredChain = (data, selectedExpiry) => {
+    if (!selectedExpiry) return [];
+    const filteredByDate = data.filter(opt => new Date(opt.dateObj).getTime() === selectedExpiry);
+    const grouped = {};
+    
+    filteredByDate.forEach((opt) => {
+      if (!grouped[opt.strike]) grouped[opt.strike] = { strike: opt.strike };
+      if (opt.type === "CE") grouped[opt.strike].CE = opt;
+      if (opt.type === "PE") grouped[opt.strike].PE = opt;
+    });
+
+    return Object.values(grouped).sort((a, b) => a.strike - b.strike);
+  };
 
   // 4. Submit Order
   const submit = async () => {
     setLoading(true);
     setMessage({ text: "", type: "" });
     try {
+      const selected = viewMode === "OPTION_CHAIN" 
+        ? chainData.find(o => o.trdSymbol === symbol) 
+        : suggestions.find(o => o.trdSymbol === symbol);
+
       const res = await ApiClient.placeOrder({
         trading_symbol: symbol.trim(),
+        pSymbol: selected?.pSymbol,
         quantity: Number(qty),
         side,
         product,
         priceType,
-        price: Number(price),
+        price: priceType === "MKT" ? 0 : Number(price),
         ltp
       });
       setMessage({ text: `Order placed successfully! ID: ${res.data?.success?.NSE?.orderId || 'Confirmed'}`, type: "success" });
@@ -200,28 +225,66 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                 </div>
               </div>
               
-              <div className="form-row">
-                <label>Select Strike</label>
-                <select value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-                  <option value="">-- Select from {filteredChain.length} Strikes --</option>
-                  {filteredChain.map((opt, idx) => {
-  const strikeMatch = opt.trdSymbol.match(/(\d+)(CE|PE)$/);
-  const type = strikeMatch ? strikeMatch[2] : "";
-  const strike = strikeMatch ? strikeMatch[1] : "";
-  
-  // Format the date for the label (e.g., from 2026-03-05 to "05 Mar")
-  const displayDate = new Date(opt.dateObj).toLocaleDateString('en-GB', {
-    day: '2-digit', month: 'short'
-  });
+              {/* --- NEW T-QUOTE OPTION CHAIN UI --- */}
+              {chainData.length > 0 ? (
+                <div className="option-chain-ui">
+                  <div className="expiry-tabs">
+                    {[...new Set(chainData.map(o => new Date(o.dateObj).getTime()))].map((timestamp) => {
+                      const dateStr = new Date(timestamp).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+                      return (
+                        <button 
+                          key={timestamp}
+                          className={`tab-btn ${activeExpiry === timestamp ? "active" : ""}`}
+                          onClick={() => setActiveExpiry(timestamp)}
+                        >
+                          {dateStr}
+                        </button>
+                      );
+                    })}
+                  </div>
 
-  return (
-    <option key={idx} value={opt.trdSymbol}>
-      {displayDate} | {strike} {type}
-    </option>
-  );
-})}
-                </select>
-              </div>
+                  <div className="chain-table-container">
+                    <table className="chain-table">
+                      <thead>
+                        <tr>
+                          <th className="call-header">CALLS (CE)</th>
+                          <th className="strike-header">STRIKE</th>
+                          <th className="put-header">PUTS (PE)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {getStructuredChain(chainData, activeExpiry).map((row) => {
+                          const isAtm = Math.abs(row.strike - spotPrice) < 50;
+                          return (
+                            <tr key={row.strike} className={isAtm ? "atm-row" : ""}>
+                              <td 
+                                className={`trade-cell ce-cell ${symbol === row.CE?.trdSymbol ? "selected" : ""}`}
+                                onClick={() => row.CE && setSymbol(row.CE.trdSymbol)}
+                              >
+                                {row.CE ? <span className="action-txt">Select CE</span> : "-"}
+                              </td>
+                              <td className="strike-cell">{row.strike}</td>
+                              <td 
+                                className={`trade-cell pe-cell ${symbol === row.PE?.trdSymbol ? "selected" : ""}`}
+                                onClick={() => row.PE && setSymbol(row.PE.trdSymbol)}
+                              >
+                                {row.PE ? <span className="action-txt">Select PE</span> : "-"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {symbol && (
+                    <div className="selected-contract-bar">
+                      Selected: <strong>{symbol.replace(/^[A-Z]+\d+/, "")}</strong>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="form-row"><small style={{color: '#9ca3af'}}>Loading strikes...</small></div>
+              )}
             </div>
           )}
 
@@ -239,7 +302,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
             </select>
           </div>
 
-          {/* The Price Field gets auto-populated by the setPrice(latestPrice) logic above */}
           <div className="form-row">
             <label>
               Price {ltp && ltp !== "..." && ltp !== "N/A" && <span style={{color: '#10b981', fontWeight: 600}}> (LTP: ₹{ltp})</span>}
@@ -279,7 +341,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
             onClick={submit} 
             disabled={loading || !symbol}
           >
-            {loading ? "Processing..." : `${side} ${symbol || "ORDER"}`}
+            {loading ? "Processing..." : `${side} ${symbol ? symbol.replace(/^[A-Z]+\d+/, "") : "ORDER"}`}
           </button>
         </div>
 
