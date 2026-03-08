@@ -210,13 +210,22 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                 <div className="form-row" style={{ flex: 1 }}>
                   <label>Index</label>
                   <select value={optionIndex} onChange={(e) => { 
-                    setOptionIndex(e.target.value); 
+                    const selected = e.target.value;
+                    setOptionIndex(selected); 
                     setSymbol(""); 
                     setLtp(null);
-                    setSpotPrice(e.target.value === "BANKNIFTY" ? 60000 : 25000);
+                    // Updated to handle SENSEX default pricing dynamically
+                    if (selected === "BANKNIFTY") {
+                      setSpotPrice(60000);
+                    } else if (selected === "SENSEX") {
+                      setSpotPrice(75000);
+                    } else {
+                      setSpotPrice(25000);
+                    }
                   }}>
                     <option value="NIFTY">NIFTY</option>
                     <option value="BANKNIFTY">BANKNIFTY</option>
+                    <option value="SENSEX">SENSEX</option>
                   </select>
                 </div>
                 <div className="form-row" style={{ flex: 1 }}>
