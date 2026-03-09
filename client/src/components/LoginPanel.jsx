@@ -28,7 +28,6 @@ export function LoginPanel({ onLoggedIn, onLoggedOut }) {
     setLoading(true);
     setError("");
     try {
-      // Pass all credentials as an object
       await ApiClient.login({ mobile, mpin, totp });
       await refresh();
       if (onLoggedIn) onLoggedIn();
@@ -54,74 +53,81 @@ export function LoginPanel({ onLoggedIn, onLoggedOut }) {
   };
 
   return (
-    <div className="card" style={{ maxWidth: '450px', margin: '40px auto' }}>
-      <div className="card-head" style={{ borderBottom: 'none', paddingBottom: '0' }}>
-        <h2>Kotak Neo Secure Login</h2>
-      </div>
-
-      {!hasSession ? (
-        <form onSubmit={login} className="form-grid" style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginTop: '16px' }}>
-          <div className="form-row">
-            <label>Mobile Number</label>
-            <input
-              type="text"
-              required
-              value={mobile}
-              onChange={(e) => setMobile(e.target.value)}
-              placeholder="Registered Mobile Number"
-              autoComplete="off"
-            />
-          </div>
-
-          <div className="form-row">
-            <label>MPIN</label>
-            <input
-              type="password"
-              required
-              value={mpin}
-              onChange={(e) => setMpin(e.target.value)}
-              placeholder="6-digit MPIN"
-              maxLength="6"
-            />
-          </div>
-
-          <div className="form-row">
-            <label>TOTP</label>
-            <input
-              type="text"
-              required
-              value={totp}
-              onChange={(e) => setTotp(e.target.value)}
-              placeholder="123456"
-              maxLength="6"
-              style={{ letterSpacing: '2px', fontWeight: 'bold' }}
-            />
-          </div>
-
-          <div className="btn-row" style={{ marginTop: '8px' }}>
-            <button type="submit" className="buy" disabled={loading || !mobile || !mpin || !totp}>
-              {loading ? "Authenticating..." : "Login"}
-            </button>
-          </div>
-        </form>
-      ) : (
-        <div style={{ marginTop: '20px' }}>
-          <p className="session-ok" style={{ color: '#10b981', fontWeight: '600', marginBottom: '16px' }}>
-            ✅ Session is active.
+    <div className="login-wrapper">
+      <div className="card login-card">
+        <div className="card-head" style={{ borderBottom: '1px solid #1e293b', paddingBottom: '16px', marginBottom: '24px' }}>
+          <h2>Kotak Neo Secure Login</h2>
+          <p style={{ color: '#94a3b8', fontSize: '0.9rem', marginTop: '4px', fontWeight: '400' }}>
+            Authenticate to access your trading dashboard
           </p>
-          <div className="btn-row">
-            <button className="sell" onClick={logout} disabled={loading}>
-              {loading ? "Logging out..." : "Logout"}
-            </button>
-          </div>
         </div>
-      )}
 
-      {error && (
-        <div className="message error" style={{ marginTop: '16px' }}>
-          ⚠️ {error}
-        </div>
-      )}
+        {!hasSession ? (
+          <form onSubmit={login} className="form-grid" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            <div className="form-row">
+              <label>Mobile Number (or PAN)</label>
+              <input
+                type="text"
+                required
+                value={mobile}
+                onChange={(e) => setMobile(e.target.value)}
+                placeholder="+91"
+                autoComplete="off"
+                className="large-input"
+              />
+            </div>
+
+            <div className="form-row">
+              <label>MPIN</label>
+              <input
+                type="password"
+                required
+                value={mpin}
+                onChange={(e) => setMpin(e.target.value)}
+                placeholder="••••••"
+                maxLength="6"
+                className="large-input"
+              />
+            </div>
+
+            <div className="form-row">
+              <label>TOTP (Authenticator App)</label>
+              <input
+                type="text"
+                required
+                value={totp}
+                onChange={(e) => setTotp(e.target.value)}
+                placeholder="123456"
+                maxLength="6"
+                className="large-input totp-input"
+              />
+            </div>
+
+            <div className="btn-row" style={{ marginTop: '12px' }}>
+              <button type="submit" className="buy large-btn" disabled={loading || !mobile || !mpin || !totp}>
+                {loading ? "Authenticating..." : "LOGIN TO TERMINAL"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div style={{ marginTop: '20px', textAlign: 'center' }}>
+            <p className="session-ok" style={{ color: '#10b981', fontWeight: '600', marginBottom: '24px', fontSize: '1.1rem' }}>
+              ✅ Active Session Detected
+            </p>
+            <div className="btn-row">
+              <button className="sell large-btn" onClick={logout} disabled={loading}>
+                {loading ? "Logging out..." : "Terminate Session"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="message error" style={{ marginTop: '20px', textAlign: 'center' }}>
+            ⚠️ {error}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
