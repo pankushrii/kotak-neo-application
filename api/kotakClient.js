@@ -1,7 +1,7 @@
 // api/kotakClient.js
 
 const axios = require("axios");
-const apiConfig  = require("./kotakConfig");
+const { apiConfigs } = require("./kotakConfig");
 const { setSession, getSession } = require("./sessionStore");
 
 // From migration guide: fixed login base
@@ -15,14 +15,14 @@ function accessHeaders() {
     "Content-Type": "application/json", 
     "Accept": "application/json",
     // v2: plain token (no Bearer) in Authorization for access token
-    Authorization: apiConfig.accessToken,
-    "neo-fin-key": apiConfig.neoFinKey
+    Authorization: apiConfigs.accessToken,
+    "neo-fin-key": apiConfigs.neoFinKey
   };
 }
 // Step 1: Login using configured UCC and Mobile
 async function totpLogin(accountId, mpin, totp) {
    try {
-  const config = apiConfig[accountId];
+  const config = apiConfigs[accountId];
   
   const payload = {
     ucc: config.ucc,
