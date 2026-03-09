@@ -7,6 +7,11 @@ const api = axios.create({
 });
 
 export const ApiClient = {
+
+  // Add this new function
+  getAccounts() {
+    return api.get("/auth/accounts").then((r) => r.data);
+  },
   // --- UPDATED LOGIN METHOD ---
   login(credentials) {
     return api.post("/auth/login", credentials).then((r) => r.data);
