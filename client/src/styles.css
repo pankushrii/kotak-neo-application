@@ -458,3 +458,81 @@ input:focus, select:focus {
   background: rgba(239, 68, 68, 0.2);
   color: var(--color-sell);
 }
+
+/* ==========================================================================
+   POSITIONS TABLE & QUICK ACTIONS
+   ========================================================================== */
+.pos-table th, .pos-table td {
+  padding: 16px 12px;
+  vertical-align: middle;
+}
+
+.align-left { text-align: left; }
+.align-right { text-align: right; }
+.align-center { text-align: center; }
+
+.closed-pos {
+  opacity: 0.6;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.action-cell {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  align-items: center;
+}
+
+.btn-micro {
+  border: none;
+  border-radius: 4px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-micro.buy {
+  background: rgba(16, 185, 129, 0.15);
+  color: #10b981;
+  width: 28px;
+  height: 28px;
+}
+.btn-micro.buy:hover { background: #10b981; color: white; }
+
+.btn-micro.sell {
+  background: rgba(239, 68, 68, 0.15);
+  color: #ef4444;
+  width: 28px;
+  height: 28px;
+}
+.btn-micro.sell:hover { background: #ef4444; color: white; }
+
+.btn-micro.exit {
+  background: transparent;
+  color: #f59e0b;
+  border: 1px solid #f59e0b;
+  padding: 0 10px;
+  height: 28px;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+}
+.btn-micro.exit:hover { background: #f59e0b; color: white; }
+
+/* Processing Overlay */
+.loading-overlay {
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(15, 20, 35, 0.8);
+  backdrop-filter: blur(2px);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-weight: 600;
+  font-size: 1.1rem;
+  border-radius: 12px;
+}
