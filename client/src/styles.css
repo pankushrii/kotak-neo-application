@@ -382,3 +382,79 @@ input:focus, select:focus {
 }
 .message.success { background: rgba(16, 185, 129, 0.1); color: var(--color-buy); }
 .message.error { background: rgba(239, 68, 68, 0.1); color: var(--color-sell); }
+
+/* ==========================================================================
+   BASKET UI STYLES
+   ========================================================================== */
+.add-basket-btn {
+  background: var(--bg-input);
+  color: var(--brand-blue);
+  border: 1px solid var(--brand-blue);
+}
+
+.add-basket-btn:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.1);
+  box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3);
+}
+
+.execute-btn {
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  color: white;
+}
+
+.execute-btn:hover:not(:disabled) {
+  box-shadow: 0 4px 15px rgba(59, 130, 246, 0.5);
+  transform: translateY(-1px);
+}
+
+.clear-btn {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.clear-btn:hover {
+  color: var(--color-sell);
+  border-color: var(--color-sell);
+}
+
+.basket-table-container {
+  overflow-x: auto;
+  margin-top: 10px;
+}
+
+.basket-row.error {
+  background: rgba(239, 68, 68, 0.05);
+}
+
+.basket-row.success {
+  background: rgba(16, 185, 129, 0.05);
+}
+
+.remove-btn {
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 4px;
+}
+
+.remove-btn:hover:not(:disabled) {
+  color: var(--color-sell);
+}
+
+.bg-buy {
+  background: rgba(16, 185, 129, 0.2);
+  color: var(--color-buy);
+}
+
+.bg-sell {
+  background: rgba(239, 68, 68, 0.2);
+  color: var(--color-sell);
+}
