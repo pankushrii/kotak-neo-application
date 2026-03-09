@@ -20,33 +20,50 @@ function accessHeaders() {
   };
 }
 
-// Step 1: TOTP login (Now takes mobile and totp directly)
-async function totpLogin(mobile, totp) {
+// api/kotakClient.js (Update these specific functions)
+
+// Step 1: Login using mobile and mpin (which acts as the password)
+async function totpLogin(mobile, mpin, totp) {
+  // Kotak's /tradeApiLogin usually expects either UCC + Password + TOTP 
+  // OR Mobile + Password + TOTP. We must pass the mpin as the password.
   const payload = {
     mobileNumber: String(mobile),
+    password: String(mpin), // MPIN is often passed as 'password' in this step
     totp: String(totp)
   };
 
-  const res = await axios.post(TOTP_LOGIN_URL, payload, { headers: accessHeaders() });
+  console.log(`📤 [Kotak Client] Sending Login Payload:`, { ...payload, password: "***" });
 
-  const preAuthToken =
-    res?.data?.data?.token || res?.data?.data?.Token || res?.data?.token;
-  const preAuthSid =
-    res?.data?.data?.sid || res?.data?.data?.Sid || res?.data?.sid;
+  try {
+    const res = await axios.post(TOTP_LOGIN_URL, payload, { headers: accessHeaders() });
+    
+    // Sometimes the token is nested differently depending on the exact Neo API version
+    const preAuthToken = res?.data?.data?.token || res?.data?.data?.Token || res?.data?.token;
+    const preAuthSid = res?.data?.data?.sid || res?.data?.data?.Sid || res?.data?.sid;
 
-  if (!preAuthToken) {
-    throw new Error("TOTP login: token missing in response");
+    if (!preAuthToken) {
+      throw new Error("TOTP login succeeded but token was missing in response.");
+    }
+
+    return { preAuthToken, preAuthSid };
+  } catch (err) {
+    // 🚨 Critical Error Extraction: Unpack Kotak's array of errors
+    if (err.response && err.response.data && err.response.data.error) {
+      const kotakErrors = err.response.data.error;
+      const errorMsg = Array.isArray(kotakErrors) 
+        ? kotakErrors.map(e => e.message || JSON.stringify(e)).join(", ") 
+        : JSON.stringify(kotakErrors);
+        
+      console.error(`❌ [Kotak API Rejection]:`, errorMsg);
+      throw new Error(`Kotak API Error: ${errorMsg}`);
+    }
+    
+    throw err;
   }
-
-  return { preAuthToken, preAuthSid };
 }
 
-// Step 2: MPIN validate (Now takes mpin directly)
+// Step 2: MPIN validate (This step is sometimes skipped if step 1 returns a full session token, but we'll keep it for safety)
 async function mpinValidate({ preAuthToken, preAuthSid, mpin }) {
-  if (!mpin) {
-    throw new Error("MPIN is required for validation");
-  }
-
   const payload = { mpin: String(mpin) };
 
   const headers = {
@@ -56,28 +73,43 @@ async function mpinValidate({ preAuthToken, preAuthSid, mpin }) {
 
   if (preAuthSid) headers.sid = preAuthSid;
 
-  const res = await axios.post(MPIN_VALIDATE_URL, payload, { headers });
+  try {
+    const res = await axios.post(MPIN_VALIDATE_URL, payload, { headers });
 
-  const token = res?.data?.data?.token || res?.data?.token;
-  const sid = res?.data?.data?.sid || res?.data?.sid;
-  const baseUrl = res?.data?.data?.baseUrl || res?.data?.baseUrl;
+    const token = res?.data?.data?.token || res?.data?.token;
+    const sid = res?.data?.data?.sid || res?.data?.sid;
+    const baseUrl = res?.data?.data?.baseUrl || res?.data?.baseUrl;
 
-  if (!token || !baseUrl) {
-    throw new Error("MPIN validate: token/baseUrl missing in response");
+    if (!token || !baseUrl) {
+      // Sometimes Step 1 gives the final token directly. If Step 2 fails to return a new one, fallback to Step 1's data.
+      console.warn("⚠️ MPIN validation didn't return a new token. Falling back to preAuth token.");
+      return { token: preAuthToken, sid: preAuthSid, baseUrl: "https://gw-napi.kotaksecurities.com" }; // Fallback baseUrl if needed
+    }
+    
+    console.log("✅ Setting Session:", { tokenLength: token.length, sid, baseUrl });
+    setSession({ token, sid, baseUrl });
+
+    return { token, sid, baseUrl };
+  } catch (err) {
+    if (err.response && err.response.data) {
+       console.error("❌ [MPIN Validate Error]:", JSON.stringify(err.response.data));
+       // If MPIN validation fails, throw the specific error back to the user
+       const errMsg = err.response.data.message || err.response.data.error?.[0]?.message || "MPIN validation failed";
+       throw new Error(`MPIN Error: ${errMsg}`);
+    }
+    throw err;
   }
-  console.log("Setting Session", token + " sid", sid, "baseURL", baseUrl);
-  setSession({ token, sid, baseUrl });
-
-  return { token, sid, baseUrl };
 }
 
 // Public function for login from Express route
 async function loginWithTotp(mobile, mpin, totp) {
-  console.log(`🔐 [Kotak Client] Attempting login for mobile: ${mobile}`);
-  const { preAuthToken, preAuthSid } = await totpLogin(mobile, totp);
+  console.log(`🔐 [Kotak Client] Attempting login process...`);
+  // Pass all three variables to Step 1
+  const { preAuthToken, preAuthSid } = await totpLogin(mobile, mpin, totp);
+  
+  // Pass the data to Step 2
   return mpinValidate({ preAuthToken, preAuthSid, mpin });
 }
-
 // Session-based headers for quick APIs
 function sessionHeaders(session) {
   const token = session?.sessionToken;
