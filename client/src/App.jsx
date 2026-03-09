@@ -45,10 +45,14 @@ function App() {
   // Global Logout Handler
   const handleLogout = async () => {
     try {
-      await ApiClient.logout();
-      setHasSession(false);
+      // 1. Tell backend to clear cookies
+      await ApiClient.logout(); 
     } catch (err) {
-      console.error("Logout failed", err);
+      console.error("Logout failed on backend", err);
+    } finally {
+      // 2. Wipe frontend state and force a clean reload
+      setHasSession(false);
+      window.location.reload(); 
     }
   };
 
