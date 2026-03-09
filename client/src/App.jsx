@@ -71,4 +71,91 @@ function App() {
         </div>
 
         <div className="header-actions">
-          {hasSession &&
+          {hasSession && (
+            <button 
+              className="header-refresh-btn" 
+              onClick={refreshData} 
+              disabled={loadingData}
+            >
+              {loadingData ? "↻ Syncing..." : "↻ Refresh Data"}
+            </button>
+          )}
+
+          {hasSession ? (
+            <>
+              <span className="status-badge online">● LIVE</span>
+              <button className="logout-btn" onClick={handleLogout}>
+                Logout
+              </button>
+            </>
+          ) : (
+            <span className="status-badge offline">○ OFFLINE</span>
+          )}
+        </div>
+      </header>
+
+      {/* --- MAIN CONTENT --- */}
+      <main className="main-content container">
+        {banner && <div className="message success" style={{ marginBottom: '16px' }}>{banner}</div>}
+
+        {/* LOGIN: show only when not logged in */}
+        {!hasSession && (
+          <LoginPanel
+            onLoggedIn={async () => {
+              await refreshSession();
+            }}
+            onLoggedOut={async () => {
+              await refreshSession();
+            }}
+          />
+        )}
+
+        {/* DASHBOARD */}
+        {hasSession && (
+          <>
+            <div className="nav-tabs">
+              <button
+                className={`nav-btn ${activeTab === "trade" ? "active" : ""}`}
+                onClick={() => setActiveTab("trade")}
+              >
+                Trade
+              </button>
+              <button
+                className={`nav-btn ${activeTab === "positions" ? "active" : ""}`}
+                onClick={() => setActiveTab("positions")}
+              >
+                Positions
+              </button>
+              <button
+                className={`nav-btn ${activeTab === "orders" ? "active" : ""}`}
+                onClick={() => setActiveTab("orders")}
+              >
+                Orders
+              </button>
+            </div>
+
+            {activeTab === "trade" && (
+              <PlaceOrderForm
+                onOrderPlaced={() => {
+                  setBanner("Order request sent. Refreshing…");
+                  setTimeout(() => setBanner(""), 2500);
+                  refreshData();
+                }}
+              />
+            )}
+
+            {activeTab === "positions" && (
+              <PositionsTable positions={positions} loading={loadingData} />
+            )}
+
+            {activeTab === "orders" && (
+              <OrdersTable orders={orders} loading={loadingData} />
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;
