@@ -21,7 +21,7 @@ function accessHeaders() {
 }
 // Step 1: Login using configured UCC and Mobile
 async function totpLogin(accountId, mpin, totp) {
-  const config = apiConfigs[accountId];
+  const config = apiConfig[accountId];
   
   const payload = {
     ucc: config.ucc,
