@@ -437,4 +437,39 @@ app.post("/api/auth/logout", (req, res) => {
   console.log("🔒 [Auth]: User logged out, cookies cleared.");
   res.json({ success: true, message: "Logged out successfully" });
 });
+
+// NEW ROUTE: Fetch available accounts safely (hiding sensitive tokens)
+app.get("/api/auth/accounts", (req, res) => {
+  const accounts = Object.keys(apiConfig).map(key => {
+    const mobile = apiConfig[key].mobileNumber;
+    return {
+      id: key,
+      ucc: apiConfig[key].ucc,
+      maskedMobile: `${mobile.substring(0, 5)}****${mobile.substring(mobile.length - 3)}`
+    };
+  });
+  res.json(accounts);
+});
+
+// UPDATED LOGIN ROUTE
+app.post("/api/auth/login", async (req, res) => {
+  try {
+    const { accountId, mpin, totp } = req.body;
+
+    if (!accountId || !mpin || !totp) {
+      return res.status(400).json({ error: "Account, MPIN, and TOTP are required." });
+    }
+
+    const data = await loginWithTotp(accountId, mpin, totp);
+    
+    const opt = { httpOnly: true, secure: true, sameSite: "none", maxAge: 24 * 60 * 60 * 1000 };
+    res.cookie("sessionToken", data.token || data.sessionToken, opt);
+    res.cookie("baseUrl", data.baseUrl, opt);
+    res.cookie("sessionSid", data.sid || "none", opt);
+    
+    res.json({ success: true });
+  } catch (err) { 
+    res.status(401).json({ error: err.message }); 
+  }
+});
 module.exports = app;
