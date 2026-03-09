@@ -5,7 +5,7 @@ const zlib = require("zlib");
 const cookieParser = require("cookie-parser");
 
 // IMPORT UPDATED MULTI-ACCOUNT CONFIG
-const  apiConfigs  = require("./kotakConfig");
+const { apiConfigs }  = require("./kotakConfig");
 const { loginWithTotp, placeOrder, getOrders, getPositions } = require("./kotakClient");
 
 const app = express();
