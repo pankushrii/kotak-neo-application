@@ -21,6 +21,7 @@ function accessHeaders() {
 }
 // Step 1: Login using configured UCC and Mobile
 async function totpLogin(accountId, mpin, totp) {
+   try {
   const config = apiConfig[accountId];
   
   const payload = {
@@ -31,7 +32,7 @@ async function totpLogin(accountId, mpin, totp) {
 
   console.log(`📤 [Kotak Client] Sending Login for UCC: ${config.ucc}`);
 
-  try {
+ 
     const res = await axios.post(TOTP_LOGIN_URL, payload, { headers: accessHeaders(accountId) });
     
     const preAuthToken = res?.data?.data?.token || res?.data?.data?.Token || res?.data?.token;
