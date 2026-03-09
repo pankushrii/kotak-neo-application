@@ -237,17 +237,27 @@ app.get("/api/option-chain", async (req, res) => {
 
 app.post("/api/auth/login", async (req, res) => {
   try {
-    const data = await loginWithTotp(req.body.totp);
-    console.log("Data while login",data);
+    // Extract dynamic credentials from frontend
+    const { mobile, mpin, totp } = req.body;
+
+    if (!mobile || !mpin || !totp) {
+      return res.status(400).json({ error: "Mobile, MPIN, and TOTP are required." });
+    }
+
+    const data = await loginWithTotp(mobile, mpin, totp);
+    console.log("Data while login", data);
+    
     const opt = { httpOnly: true, secure: true, sameSite: "none", maxAge: 24 * 60 * 60 * 1000 };
     res.cookie("sessionToken", data.token || data.sessionToken, opt);
     res.cookie("baseUrl", data.baseUrl, opt);
     res.cookie("sessionSid", data.sid || "none", opt);
     if (data.sessionSid) res.cookie("sessionSid", data.sessionSid, opt);
+    
     res.json({ success: true });
   } catch (err) { 
-    console.error("Errro while logging",err);
-    res.status(500).json({ error: err.message }); }
+    console.error("Error while logging", err);
+    res.status(500).json({ error: err.message }); 
+  }
 });
 
 app.get("/api/auth/session", (req, res) => {
