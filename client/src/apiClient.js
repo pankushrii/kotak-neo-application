@@ -7,8 +7,9 @@ const api = axios.create({
 });
 
 export const ApiClient = {
-  login(totp) {
-    return api.post("/auth/login", { totp }).then((r) => r.data);
+  // --- UPDATED LOGIN METHOD ---
+  login(credentials) {
+    return api.post("/auth/login", credentials).then((r) => r.data);
   },
 
   getSession() {
@@ -21,7 +22,6 @@ export const ApiClient = {
 
   placeOrder(body) {
     console.log("placeOrder from apiClient",body);
-    alert("placeOrder from apiClient");
     return api.post("/place-order", body).then((r) => r.data);
   },
 
@@ -37,20 +37,16 @@ export const ApiClient = {
     return api
       .get("/symbols", { params: { q: query } })
       .then((r) => r.data);
-  }, // <--- Ensure this comma exists!
+  }, 
 
-  /**
-   * Fetches Option Chain for a specific index
-   * @param {string} symbol - "NIFTY", "BANKNIFTY", or "SENSEX"
-   */
-  getOptionChain(symbol,spotPrice) {
+  getOptionChain(symbol, spotPrice) {
     console.log(`📈 [Frontend]: Fetching Option Chain for ${symbol}...`);
     return api
-      .get("/option-chain", { params: { symbol: symbol,
-                                      spotPrice: spotPrice} })
+      .get("/option-chain", { params: { symbol: symbol, spotPrice: spotPrice} })
       .then((r) => r.data);
   },
- getPrice(pSymbol, seg = "nse_fo") {
+
+  getPrice(pSymbol, seg = "nse_fo") {
     return api
       .get("/get-ltp", { 
         params: { 
