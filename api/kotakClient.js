@@ -67,10 +67,6 @@ async function totpLogin(mobile, mpin, totp) {
     throw err;
   }
 }
-    
-    throw err;
-  }
-}
 
 // Step 2: MPIN validate (This step is sometimes skipped if step 1 returns a full session token, but we'll keep it for safety)
 async function mpinValidate({ preAuthToken, preAuthSid, mpin }) {
