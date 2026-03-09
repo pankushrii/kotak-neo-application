@@ -724,3 +724,120 @@ input:focus, select:focus {
   border-top-color: #3b82f6; border-radius: 50%; animation: spin 1s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ==========================================================================
+   POSITION GROUPING HEADERS
+   ========================================================================== */
+.group-header td {
+  background: #1e293b !important;
+  color: #94a3b8;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  font-size: 0.8rem;
+  padding: 8px 16px !important;
+  border-radius: 4px !important;
+}
+
+/* ==========================================================================
+   ORDER MODAL (BROKER STYLE)
+   ========================================================================== */
+.modal-backdrop {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(3px);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.order-modal {
+  background: #0f1423;
+  width: 90%;
+  max-width: 400px;
+  border-radius: 12px;
+  border: 1px solid #1e293b;
+  box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+  overflow: hidden;
+  animation: slideUp 0.2s ease-out;
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.modal-header {
+  padding: 16px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: white;
+}
+
+.modal-header h3 { font-size: 1.1rem; font-weight: 700; margin: 0; }
+.close-x { background: transparent; border: none; color: white; font-size: 1.2rem; cursor: pointer; opacity: 0.8;}
+.close-x:hover { opacity: 1; }
+
+.modal-body { padding: 20px; }
+
+.modal-ltp-row {
+  display: flex;
+  justify-content: space-between;
+  background: #111827;
+  padding: 12px;
+  border-radius: 6px;
+  border: 1px solid #1e293b;
+  margin-bottom: 20px;
+  font-size: 0.95rem;
+  color: #94a3b8;
+}
+
+.modal-ltp-row strong { color: #f8fafc; font-size: 1.1rem; }
+
+.modal-input-group {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.input-col { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.input-col label { font-size: 0.8rem; color: #94a3b8; font-weight: 600; }
+.input-col input, .input-col select {
+  background: #111827;
+  border: 1px solid #334155;
+  color: white;
+  padding: 10px;
+  border-radius: 6px;
+  font-size: 1rem;
+}
+
+.input-col input:focus, .input-col select:focus {
+  border-color: #3b82f6; outline: none;
+}
+
+.disabled-input { opacity: 0.5; cursor: not-allowed; }
+
+.modal-footer {
+  display: flex; gap: 12px; padding: 16px 20px; background: #111827; border-top: 1px solid #1e293b;
+}
+
+.cancel-btn {
+  flex: 1; background: transparent; border: 1px solid #334155; color: #cbd5e1;
+  padding: 12px; border-radius: 6px; font-weight: 600; cursor: pointer;
+}
+.cancel-btn:hover { background: #1e293b; }
+
+.confirm-btn {
+  flex: 2; border: none; padding: 12px; border-radius: 6px; font-weight: 700;
+  color: white; cursor: pointer; text-transform: uppercase; letter-spacing: 0.5px;
+}
+
+/* Background contexts for Modal Buttons & Headers */
+.bg-buy { background-color: #10b981 !important; }
+.bg-sell { background-color: #ef4444 !important; }
+.bg-exit { background-color: #f59e0b !important; color: #000 !important; } 
+
+.bg-exit.confirm-btn:hover { box-shadow: 0 0 15px rgba(245, 158, 11, 0.4); }
