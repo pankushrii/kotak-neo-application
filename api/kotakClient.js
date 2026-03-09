@@ -20,11 +20,10 @@ function accessHeaders() {
   };
 }
 
-// Step 1: TOTP login (uses Authorization = accessToken)
-async function totpLogin(totp) {
+// Step 1: TOTP login (Now takes mobile and totp directly)
+async function totpLogin(mobile, totp) {
   const payload = {
-    ucc: apiConfig.ucc,
-    mobileNumber: apiConfig.mobileNumber,
+    mobileNumber: String(mobile),
     totp: String(totp)
   };
 
@@ -42,14 +41,13 @@ async function totpLogin(totp) {
   return { preAuthToken, preAuthSid };
 }
 
-// Step 2: MPIN validate (final trading session)
-// IMPORTANT: send preAuth token in header `Auth`
-async function mpinValidate({ preAuthToken, preAuthSid }) {
-  if (!apiConfig.mpin) {
-    throw new Error("MPIN is not set in api/kotakConfig.js");
+// Step 2: MPIN validate (Now takes mpin directly)
+async function mpinValidate({ preAuthToken, preAuthSid, mpin }) {
+  if (!mpin) {
+    throw new Error("MPIN is required for validation");
   }
 
-  const payload = { mpin: String(apiConfig.mpin) };
+  const payload = { mpin: String(mpin) };
 
   const headers = {
     ...accessHeaders(),
@@ -74,21 +72,13 @@ async function mpinValidate({ preAuthToken, preAuthSid }) {
 }
 
 // Public function for login from Express route
-async function loginWithTotp(totp) {
-  console.log("Inside loginWithTotp, kotak Client",totp)
-  const { preAuthToken, preAuthSid } = await totpLogin(totp);
-  return mpinValidate({ preAuthToken, preAuthSid });
+async function loginWithTotp(mobile, mpin, totp) {
+  console.log(`🔐 [Kotak Client] Attempting login for mobile: ${mobile}`);
+  const { preAuthToken, preAuthSid } = await totpLogin(mobile, totp);
+  return mpinValidate({ preAuthToken, preAuthSid, mpin });
 }
 
 // Session-based headers for quick APIs
-function sessionHeaders() {
-  const { sessionToken, sessionSid } = getSession();
-  if (!sessionToken) {
-    throw new Error("No session. Login first.");
-  }
-}
-
-  // Session-based headers for quick APIs
 function sessionHeaders(session) {
   const token = session?.sessionToken;
   const sid = session?.sessionSid;
@@ -113,9 +103,10 @@ function baseUrlOrThrow(session) {
   }
   return session.baseUrl;
 }
+
 // ---------- Trading APIs ----------
 
-async function placeOrder(uiPayload,session) {
+async function placeOrder(uiPayload, session) {
 
   console.log("🚀 [Kotak Client]: placeOrder called with session:", {
     baseUrl: session?.baseUrl,
@@ -123,29 +114,28 @@ async function placeOrder(uiPayload,session) {
   });
 
   const baseUrl = baseUrlOrThrow(session);
-  const headers = sessionHeaders(session);
   const url = `${baseUrl}/quick/order/rule/ms/place`;
 
   // Map UI payload to exact Kotak V2 requirements
-const isBseOption = uiPayload.trading_symbol.includes("SENSEX") || uiPayload.trading_symbol.includes("BSX");
-const isNseOption = uiPayload.trading_symbol.endsWith("CE") || uiPayload.trading_symbol.endsWith("PE");
+  const isBseOption = uiPayload.trading_symbol.includes("SENSEX") || uiPayload.trading_symbol.includes("BSX");
+  const isNseOption = uiPayload.trading_symbol.endsWith("CE") || uiPayload.trading_symbol.endsWith("PE");
 
-const jData = {
-  am: 'NO', 
-  dq: '0',  
-  // Dynamically route SENSEX to BSE, other options to NSE, and stocks to NSE Cash
-  es: isBseOption ? "bse_fo" : (isNseOption ? "nse_fo" : "nse_cm"),
-  mp: '0',  
-  pc: uiPayload.product || 'NRML', 
-  pf: 'N',
-  pr: uiPayload.priceType === "MKT" ? "0" : String(uiPayload.price), 
-  pt: uiPayload.priceType === "MKT" ? "MKT" : "L", 
-  qt: String(uiPayload.quantity), 
-  rt: 'DAY', 
-  tp: '0',   
-  ts: uiPayload.trading_symbol,
-  tt: uiPayload.side === "BUY" ? "B" : "S", 
-};
+  const jData = {
+    am: 'NO', 
+    dq: '0',  
+    // Dynamically route SENSEX to BSE, other options to NSE, and stocks to NSE Cash
+    es: isBseOption ? "bse_fo" : (isNseOption ? "nse_fo" : "nse_cm"),
+    mp: '0',  
+    pc: uiPayload.product || 'NRML', 
+    pf: 'N',
+    pr: uiPayload.priceType === "MKT" ? "0" : String(uiPayload.price), 
+    pt: uiPayload.priceType === "MKT" ? "MKT" : "L", 
+    qt: String(uiPayload.quantity), 
+    rt: 'DAY', 
+    tp: '0',   
+    ts: uiPayload.trading_symbol,
+    tt: uiPayload.side === "BUY" ? "B" : "S", 
+  };
   
   // 2. Handle Bracket Order (BO) fields if necessary
   if (uiPayload.orderType === 'BO') {
@@ -156,6 +146,7 @@ const jData = {
     jData.tlt = uiPayload.tlt || 'N';
     jData.tsv = uiPayload.tsv || '0';
   }
+  
   // 3. Form Encoding logic exactly like your working example
   const formBody = new URLSearchParams({
     jData: JSON.stringify(jData),
@@ -202,9 +193,6 @@ async function getPositions(session) {
 }
 
 // ---------- Scrip Search (for autosuggest) ----------
-//
-// Maps to Python client's search_scrip. Adjust URL if your Notion/Postman
-// says something slightly different.
 
 async function searchScrip({ exchange_segment = "nse_cm", symbol }) {
   console.log("🔍 searchScrip called with:", { exchange_segment, symbol });
