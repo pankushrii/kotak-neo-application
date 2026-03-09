@@ -423,4 +423,18 @@ app.get("/api/debug-cache", async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// --- ADD THIS TO api/index.js ---
+app.post("/api/auth/logout", (req, res) => {
+  // Must match the exact options used when creating the cookies
+  const opt = { httpOnly: true, secure: true, sameSite: "none", path: "/" };
+  
+  // Instruct the browser to clear these specific cookies
+  res.clearCookie("sessionToken", opt);
+  res.clearCookie("baseUrl", opt);
+  res.clearCookie("sessionSid", opt);
+  
+  console.log("🔒 [Auth]: User logged out, cookies cleared.");
+  res.json({ success: true, message: "Logged out successfully" });
+});
 module.exports = app;
