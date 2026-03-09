@@ -991,3 +991,68 @@ input:focus, select:focus {
     font-size: 0.7rem;
   }
 }
+/* ==========================================================================
+   FIX: WIDER APP CONTAINER
+   ========================================================================== */
+/* Find your existing .container and replace it with this to make the app wide! */
+.container {
+  max-width: 1400px; /* Widened for desktop terminals */
+  margin: 0 auto;
+  padding: 20px;
+  width: 100%;
+}
+
+/* ==========================================================================
+   LOGIN PAGE STYLING
+   ========================================================================== */
+.login-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 70vh; /* Centers the card vertically */
+}
+
+.login-card {
+  width: 100%;
+  max-width: 520px; /* Much wider and more comfortable */
+  padding: 40px;
+  background: #0f1423;
+  border: 1px solid #1e293b;
+  box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+  border-radius: 12px;
+}
+
+.login-card h2 {
+  font-size: 1.5rem;
+  color: white;
+}
+
+/* Larger, easier to click inputs for the login form */
+.large-input {
+  padding: 16px !important;
+  font-size: 1.1rem !important;
+  background: #151b2b;
+  border: 1px solid #2a3449;
+  border-radius: 8px;
+  color: white;
+  width: 100%;
+}
+
+.large-input:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+}
+
+.totp-input {
+  letter-spacing: 4px;
+  font-weight: 700;
+  font-size: 1.2rem !important;
+}
+
+.large-btn {
+  padding: 18px !important;
+  font-size: 1.1rem !important;
+  border-radius: 8px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
