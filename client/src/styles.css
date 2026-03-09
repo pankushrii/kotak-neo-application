@@ -1112,3 +1112,58 @@ input:focus, select:focus {
   border-radius: 50%;
   box-shadow: 0 0 8px #3b82f6;
 }
+/* ==========================================================================
+   ORDER BOOK STYLES
+   ========================================================================== */
+.ord-status {
+  font-size: 0.75rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 4px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.ord-status.complete {
+  background: rgba(16, 185, 129, 0.15);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.ord-status.rejected {
+  background: rgba(239, 68, 68, 0.15);
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.ord-status.cancelled {
+  background: rgba(100, 116, 139, 0.15);
+  color: #94a3b8;
+  border: 1px solid rgba(100, 116, 139, 0.3);
+}
+
+.ord-status.pending {
+  background: rgba(245, 158, 11, 0.15);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.ord-status.default {
+  background: rgba(255, 255, 255, 0.1);
+  color: #e2e8f0;
+}
+
+.row-rejected td {
+  background: rgba(239, 68, 68, 0.03) !important;
+}
+
+.reject-reason {
+  font-size: 0.7rem;
+  color: #ef4444;
+  max-width: 150px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px dotted #ef4444;
+  cursor: help;
+}
