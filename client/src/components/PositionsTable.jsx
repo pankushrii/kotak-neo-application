@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ApiClient } from "../apiClient";
 
-export function Positions() {
+export function PositionsTable() {
   const [positions, setPositions] = useState([]);
   const [ltps, setLtps] = useState({});
   const [loading, setLoading] = useState(true);
