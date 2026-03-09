@@ -333,5 +333,39 @@ app.get("/api/debug-cache", async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+// --- ADD THIS TO api/index.js ---
+app.get("/api/orders", async (req, res) => {
+  try {
+    const session = getSessionFromReq(req);
+    if (!session.sessionToken || !session.baseUrl) {
+      return res.status(401).json({ error: "Unauthorized. Please login again." });
+    }
+
+    const config = apiConfigs[session.accountId] || apiConfigs['1'];
+    
+    const headers = {
+      "Accept": "application/json",
+      "Auth": session.sessionToken,
+      "Sid": session.sessionSid || "", 
+      "neo-fin-key": config.neoFinKey
+    };
+    
+    const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
+    const url = `${cleanBaseUrl}/quick/user/orders`;
+    
+    const response = await axios.get(url, { headers });
+    
+    // Extract Kotak's nested array
+    const orders = response.data?.data || response.data?.success || (Array.isArray(response.data) ? response.data : []);
+    
+    res.json(orders);
+  } catch (err) { 
+    if (err.response) {
+      console.error("❌ [Orders API Error]:", err.response.status, JSON.stringify(err.response.data));
+      return res.status(err.response.status).json(err.response.data);
+    }
+    res.status(500).json({ error: err.message }); 
+  }
+});
 
 module.exports = app;
