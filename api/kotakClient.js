@@ -1,7 +1,7 @@
 // api/kotakClient.js
 
 const axios = require("axios");
-const { apiConfig } = require("./kotakConfig");
+const apiConfig  = require("./kotakConfig");
 const { setSession, getSession } = require("./sessionStore");
 
 // From migration guide: fixed login base
