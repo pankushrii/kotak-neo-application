@@ -536,3 +536,191 @@ input:focus, select:focus {
   font-size: 1.1rem;
   border-radius: 12px;
 }
+/* ==========================================================================
+   POSITION BOOK: SPACIOUS UI
+   ========================================================================== */
+.position-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.pos-count {
+  color: #64748b;
+  font-weight: 500;
+  font-size: 1rem;
+}
+
+.refresh-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #1e293b;
+  color: #cbd5e1;
+  border: 1px solid #334155;
+  padding: 8px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.refresh-btn:hover {
+  background: #334155;
+  color: #fff;
+}
+
+.table-wrapper {
+  overflow-x: auto;
+  margin: 10px -20px -20px -20px; /* Bleed out to card edges */
+  padding: 0 20px 20px 20px;
+}
+
+.spacious-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 10px; /* Adds vertical space between rows */
+  font-size: 0.95rem;
+}
+
+.spacious-table th {
+  padding: 0 16px 12px 16px;
+  color: #64748b;
+  font-weight: 600;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  border-bottom: 1px solid #1e293b;
+}
+
+.spacious-table td {
+  padding: 16px;
+  background: #111827; /* Dark row background */
+  border-top: 1px solid #1e293b;
+  border-bottom: 1px solid #1e293b;
+  vertical-align: middle;
+}
+
+/* Rounded corners for the rows */
+.spacious-table td:first-child { border-left: 1px solid #1e293b; border-radius: 8px 0 0 8px; }
+.spacious-table td:last-child { border-right: 1px solid #1e293b; border-radius: 0 8px 8px 0; }
+
+.align-left { text-align: left; }
+.align-right { text-align: right; }
+.align-center { text-align: center; }
+
+/* Dim closed positions */
+.row-closed td {
+  background: #0b0f19;
+  opacity: 0.6;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 40px !important;
+  color: #64748b;
+  font-size: 1.1rem;
+}
+
+/* --- Instrument Formatting --- */
+.inst-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.inst-name { font-weight: 700; color: #f8fafc; font-size: 1rem; }
+.inst-strike { font-weight: 600; color: #94a3b8; }
+
+.inst-type {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.inst-type.CE { background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); }
+.inst-type.PE { background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); }
+
+.inst-sub {
+  font-size: 0.75rem;
+  color: #64748b;
+  letter-spacing: 0.5px;
+}
+
+/* --- Quantity & Price Data --- */
+.qty-val { font-size: 1.1rem; font-weight: 700; }
+.qty-val.long { color: #10b981; }
+.qty-val.short { color: #ef4444; }
+.qty-val.flat { color: #64748b; }
+
+.lot-val { font-size: 0.75rem; color: #64748b; margin-top: 2px; }
+
+.price-val { font-family: 'Courier New', Courier, monospace; font-weight: 600; font-size: 1rem; }
+.muted { color: #64748b; }
+
+.pnl-val { font-size: 1.1rem; font-weight: 700; }
+
+/* --- Action Buttons --- */
+.action-group {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.btn-act {
+  border: none;
+  border-radius: 6px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-act.buy {
+  background: rgba(16, 185, 129, 0.1); color: #10b981; width: 34px; border: 1px solid rgba(16, 185, 129, 0.2);
+}
+.btn-act.buy:hover { background: #10b981; color: #fff; box-shadow: 0 0 10px rgba(16, 185, 129, 0.4); }
+
+.btn-act.sell {
+  background: rgba(239, 68, 68, 0.1); color: #ef4444; width: 34px; border: 1px solid rgba(239, 68, 68, 0.2);
+}
+.btn-act.sell:hover { background: #ef4444; color: #fff; box-shadow: 0 0 10px rgba(239, 68, 68, 0.4); }
+
+.btn-act.exit {
+  background: transparent; color: #f59e0b; padding: 0 16px; border: 1px solid #f59e0b; font-size: 12px; letter-spacing: 0.5px;
+}
+.btn-act.exit:hover { background: #f59e0b; color: #fff; box-shadow: 0 0 10px rgba(245, 158, 11, 0.4); }
+
+/* --- Total P&L Footer --- */
+.pnl-footer {
+  margin-top: 10px;
+  padding: 20px;
+  background: #0f1423;
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: inset 0 2px 10px rgba(0,0,0,0.2);
+}
+
+.pnl-label { color: #94a3b8; font-weight: 600; font-size: 1.1rem; text-transform: uppercase; letter-spacing: 1px; }
+.pnl-total { font-size: 1.8rem; font-weight: 800; }
+
+/* Loading State */
+.loading-overlay {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(15, 20, 35, 0.85); backdrop-filter: blur(4px);
+  z-index: 50; display: flex; flex-direction: column; gap: 12px;
+  align-items: center; justify-content: center;
+  color: white; font-weight: 600; font-size: 1.1rem;
+}
+
+.spinner {
+  width: 30px; height: 30px; border: 3px solid rgba(255,255,255,0.2);
+  border-top-color: #3b82f6; border-radius: 50%; animation: spin 1s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
