@@ -19,6 +19,31 @@ function accessHeaders() {
     "neo-fin-key": apiConfigs.neoFinKey
   };
 }
+
+function accessHeaders(accountId) {
+  // 1. Force accountId to be a string just to be safe
+  const config = apiConfigs[String(accountId)];
+  
+  if (!config) {
+    throw new Error(`Invalid Account Configuration for ID: ${accountId}`);
+  }
+  
+  // 2. Support BOTH the old name (accessToken) and new name (authorization)
+  const token = config.authorization || config.accessToken;
+  const finKey = config.neoFinKey || "neotradeapi"; // Safe fallback
+
+  if (!token) {
+    throw new Error(`Missing authorization token in config for account ${accountId}`);
+  }
+
+  // 3. Return exact header names Kotak expects
+  return {
+    "Content-Type": "application/json", 
+    "Accept": "application/json",
+    "Authorization": token,
+    "neo-fin-key": finKey
+  };
+}
 // Step 1: Login using configured UCC and Mobile
 async function totpLogin(accountId, mpin, totp) {
    try {
