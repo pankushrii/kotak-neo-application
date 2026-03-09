@@ -23,31 +23,38 @@ function accessHeaders() {
 // api/kotakClient.js (Update these specific functions)
 
 // Step 1: Login using mobile and mpin (which acts as the password)
+// api/kotakClient.js
+
+// Step 1: Login using UCC, Mobile, and TOTP
 async function totpLogin(mobile, mpin, totp) {
-  // Kotak's /tradeApiLogin usually expects either UCC + Password + TOTP 
-  // OR Mobile + Password + TOTP. We must pass the mpin as the password.
+  // Reverting to your exact original working payload structure!
   const payload = {
+    ucc: apiConfig.ucc, // Pulled securely from your backend config
     mobileNumber: String(mobile),
-    password: String(mpin), // MPIN is often passed as 'password' in this step
     totp: String(totp)
   };
 
-  console.log(`📤 [Kotak Client] Sending Login Payload:`, { ...payload, password: "***" });
+  console.log(`📤 [Kotak Client] Sending Login Payload:`, { 
+    ucc: payload.ucc, 
+    mobileNumber: payload.mobileNumber, 
+    totp: "***" 
+  });
 
   try {
     const res = await axios.post(TOTP_LOGIN_URL, payload, { headers: accessHeaders() });
     
-    // Sometimes the token is nested differently depending on the exact Neo API version
+    // Log the exact raw response to debug if tokens are missing
+    console.log("📥 [Kotak Client] Raw Login Response:", JSON.stringify(res.data));
+    
     const preAuthToken = res?.data?.data?.token || res?.data?.data?.Token || res?.data?.token;
     const preAuthSid = res?.data?.data?.sid || res?.data?.data?.Sid || res?.data?.sid;
 
     if (!preAuthToken) {
-      throw new Error("TOTP login succeeded but token was missing in response.");
+      throw new Error(`TOTP login succeeded but token was missing. Raw response: ${JSON.stringify(res.data)}`);
     }
 
     return { preAuthToken, preAuthSid };
   } catch (err) {
-    // 🚨 Critical Error Extraction: Unpack Kotak's array of errors
     if (err.response && err.response.data && err.response.data.error) {
       const kotakErrors = err.response.data.error;
       const errorMsg = Array.isArray(kotakErrors) 
@@ -57,6 +64,9 @@ async function totpLogin(mobile, mpin, totp) {
       console.error(`❌ [Kotak API Rejection]:`, errorMsg);
       throw new Error(`Kotak API Error: ${errorMsg}`);
     }
+    throw err;
+  }
+}
     
     throw err;
   }
