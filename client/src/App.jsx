@@ -6,13 +6,6 @@ import { OrdersTable } from "./components/OrdersTable";
 import { ApiClient } from "./apiClient";
 import "./styles.css";
 
-function maskMobile(m) {
-  if (!m) return "";
-  const s = String(m);
-  if (s.length <= 4) return s;
-  return `${s.slice(0, 3)}***${s.slice(-2)}`;
-}
-
 function App() {
   const [hasSession, setHasSession] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
@@ -21,14 +14,13 @@ function App() {
   const [activeTab, setActiveTab] = useState("trade");
   const [banner, setBanner] = useState("");
 
-  // Hardcoded identity (recognizable). You can also expose from backend later.
-  const userIdentity = useMemo(() => {
-    return { ucc: "YIVKF", mobile: "+917000560918" };
-  }, []);
-
   const refreshSession = async () => {
-    const s = await ApiClient.getSession();
-    setHasSession(!!s.hasSession);
+    try {
+      const s = await ApiClient.getSession();
+      setHasSession(!!s.hasSession);
+    } catch (err) {
+      setHasSession(false);
+    }
   };
 
   const refreshData = async () => {
@@ -42,12 +34,21 @@ function App() {
       setPositions(pos?.data || pos || []);
       setOrders(ord?.data || ord || []);
     } catch (e) {
-      // show minimal message; detailed errors remain in console
       setBanner("Failed to refresh Orders/Positions. Check API connectivity.");
       setTimeout(() => setBanner(""), 4000);
       console.error(e);
     } finally {
       setLoadingData(false);
+    }
+  };
+
+  // Global Logout Handler
+  const handleLogout = async () => {
+    try {
+      await ApiClient.logout();
+      setHasSession(false);
+    } catch (err) {
+      console.error("Logout failed", err);
     }
   };
 
@@ -60,97 +61,14 @@ function App() {
   }, [hasSession]);
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-title">Kotak Neo Trading</div>
-          <div className="brand-subtitle">Simple trading dashboard</div>
+    <div className="app-container">
+      
+      {/* --- MODERN STICKY HEADER --- */}
+      <header className="app-header">
+        <div className="logo">
+          <span className="logo-icon">⚡</span>
+          <h1>Neo Terminal</h1>
         </div>
 
-        <div className="topbar-right">
-          {hasSession ? (
-            <div className="userpill">
-              <div className="userpill-title">Logged in</div>
-              <div className="userpill-sub">
-                UCC: {userIdentity.ucc} · {maskMobile(userIdentity.mobile)}
-              </div>
-            </div>
-          ) : (
-            <div className="userpill warn">
-              <div className="userpill-title">Not logged in</div>
-              <div className="userpill-sub">Enter TOTP to start</div>
-            </div>
-          )}
-
-          {hasSession && (
-            <button className="nav-btn" onClick={refreshData} disabled={loadingData} style={{ padding: '8px 16px', borderRadius: '8px', minWidth: 'auto', background: 'var(--brand-blue)', color: 'white' }}>
-              {loadingData ? "Refreshing..." : "REFRESH"}
-            </button>
-          )}
-        </div>
-      </header>
-
-      <main className="container">
-        {banner && <div className="message success" style={{ marginBottom: '16px' }}>{banner}</div>}
-
-        {/* LOGIN: show only when not logged in */}
-        {!hasSession && (
-          <LoginPanel
-            onLoggedIn={async () => {
-              await refreshSession();
-            }}
-            onLoggedOut={async () => {
-              await refreshSession();
-            }}
-          />
-        )}
-
-        {/* DASHBOARD */}
-        {hasSession && (
-          <>
-            <div className="nav-tabs">
-              <button
-                className={`nav-btn ${activeTab === "trade" ? "active" : ""}`}
-                onClick={() => setActiveTab("trade")}
-              >
-                Trade
-              </button>
-              <button
-                className={`nav-btn ${activeTab === "positions" ? "active" : ""}`}
-                onClick={() => setActiveTab("positions")}
-              >
-                Positions
-              </button>
-              <button
-                className={`nav-btn ${activeTab === "orders" ? "active" : ""}`}
-                onClick={() => setActiveTab("orders")}
-              >
-                Orders
-              </button>
-            </div>
-
-            {activeTab === "trade" && (
-              <PlaceOrderForm
-                onOrderPlaced={() => {
-                  setBanner("Order request sent. Refreshing…");
-                  setTimeout(() => setBanner(""), 2500);
-                  refreshData();
-                }}
-              />
-            )}
-
-            {activeTab === "positions" && (
-              <PositionsTable positions={positions} loading={loadingData} />
-            )}
-
-            {activeTab === "orders" && (
-              <OrdersTable orders={orders} loading={loadingData} />
-            )}
-          </>
-        )}
-      </main>
-    </div>
-  );
-}
-
-export default App;
+        <div className="header-actions">
+          {hasSession &&
