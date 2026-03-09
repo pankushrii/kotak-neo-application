@@ -352,31 +352,45 @@ app.get("/api/get-ltp", async (req, res) => {
 app.get("/api/positions", async (req, res) => {
   try {
     const session = getSessionFromReq(req);
-    const headers = sessionHeadersOrThrow(session);
     
-    const url = `https://napi.kotaksecurities.com/portfolio/v1/positions`;
+    if (!session.sessionToken || !session.baseUrl) {
+      return res.status(401).json({ error: "Unauthorized. Please login again." });
+    }
+
+    // 1. Strict Headers matching your CURL
+    const headers = {
+      "Accept": "application/json",
+      "Auth": session.sessionToken,
+      "Sid": session.sessionSid || "", // Capital 'S' as requested
+      "neo-fin-key": apiConfig.neoFinKey
+    };
     
-    console.log("📂 [Positions] Fetching from:", url+ "Headers ",headers);
+    // 2. Exact URL from your CURL
+    const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
+    const url = `${cleanBaseUrl}/quick/user/positions`;
+    
+    console.log("📂 [Positions] Fetching from:", url);
 
     const response = await axios.get(url, { headers });
     
-    console.log("📥 [Positions] Raw Response Keys:", Object.keys(response.data));
-
+    // 3. Log the exact shape of the data so we can map the frontend
+    console.log("📥 [Positions] Raw Keys:", Object.keys(response.data));
+    
+    // Kotak typically nests the array in `.data` or `.success`
     const positions = response.data?.data || 
                       response.data?.success || 
-                      response.data?.message || [];
+                      (Array.isArray(response.data) ? response.data : []);
 
-    console.log(`✅ [Positions] Successfully retrieved ${Array.isArray(positions) ? positions.length : 0} items.`);
+    console.log(`✅ [Positions] Found ${positions.length || 0} items.`);
     
     res.json(positions);
   } catch (err) {
     if (err.response) {
       console.error("❌ [Positions API Error] Status:", err.response.status);
       console.error("❌ [Positions API Error] Body:", JSON.stringify(err.response.data));
-    } else {
-      console.error("❌ [Positions Local Error]:", err.message);
+      return res.status(err.response.status).json(err.response.data);
     }
-    console.error("❌ [Positions  Error]:", err);
+    console.error("❌ [Positions Local Error]:", err.message);
     res.status(500).json({ error: err.message });
   }
 });
