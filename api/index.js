@@ -229,7 +229,7 @@ app.get("/api/option-chain", async (req, res) => {
     }).filter(Boolean);
 
     const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
-    const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 2);
+    const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 15);
     const finalData = futureRows.filter(r => uniqueTimestamps.includes(r.dateObj.getTime()));
 
     res.json(finalData);
