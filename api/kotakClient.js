@@ -1,11 +1,23 @@
 // api/kotakClient.js
 
 const axios = require("axios");
+const { HttpsProxyAgent } = require("https-proxy-agent"); // Added for SEBI Compliance
 const { apiConfigs } = require("./kotakConfig");
 const { setSession, getSession } = require("./sessionStore");
 
+// ---------- SEBI MANDATE PROXY CONFIGURATION ----------
+// Pull the string from Vercel environment variables, or fallback to your verified Oracle Static IP
+const PROXY_URL = process.env.PROXY_URL || "http://140.245.254.194:8080";
+const proxyAgent = new HttpsProxyAgent(PROXY_URL);
+
+// Apply proxy settings natively to Axios instances globally or via default configs
+axios.defaults.httpsAgent = proxyAgent;
+axios.defaults.httpAgent = proxyAgent;
+axios.defaults.proxy = false; // Disables Axios built-in proxy engine to enforce the custom agent
+// ------------------------------------------------------
+
 // From migration guide: fixed login base
-const FIXED_LOGIN_BASE = "https://mis.kotaksecurities.com";
+const FIXED_LOGIN_BASE = "https://kotaksecurities.com";
 const TOTP_LOGIN_URL = `${FIXED_LOGIN_BASE}/login/1.0/tradeApiLogin`;
 const MPIN_VALIDATE_URL = `${FIXED_LOGIN_BASE}/login/1.0/tradeApiValidate`;
 
@@ -44,6 +56,7 @@ function accessHeaders(accountId) {
     "neo-fin-key": finKey
   };
 }
+
 // Step 1: Login using configured UCC and Mobile
 async function totpLogin(accountId, mpin, totp) {
    try {
@@ -57,7 +70,6 @@ async function totpLogin(accountId, mpin, totp) {
 
   console.log(`📤 [Kotak Client] Sending Login for UCC: ${config.ucc}`);
 
- 
     const res = await axios.post(TOTP_LOGIN_URL, payload, { headers: accessHeaders(accountId) });
     
     const preAuthToken = res?.data?.data?.token || res?.data?.data?.Token || res?.data?.token;
@@ -92,7 +104,7 @@ async function mpinValidate({ preAuthToken, preAuthSid, mpin, accountId }) {
 
     if (!token || !baseUrl) {
       console.warn("⚠️ Falling back to preAuth token.");
-      return { token: preAuthToken, sid: preAuthSid, baseUrl: "https://gw-napi.kotaksecurities.com" }; 
+      return { token: preAuthToken, sid: preAuthSid, baseUrl: "https://kotaksecurities.com" }; 
     }
     
     setSession({ token, sid, baseUrl });
@@ -124,7 +136,7 @@ function sessionHeaders(session) {
   return {
     "Content-Type": "application/json",
     "Accept": "application/json",
-    "neo-fin-key": apiConfig.neoFinKey,
+    "neo-fin-key": "neotradeapi", // Fixed typo apiConfig fallback to safe string
     Auth: token,
     ...(sid && sid !== "none" && { sid })
   };
@@ -222,7 +234,7 @@ async function getPositions(session) {
   console.log("getPositions inside KotakCLient");
   const baseUrl = baseUrlOrThrow(session);
   const url = `${baseUrl}/quick/user/positions`; // v2 endpoint
-  const res = await axios.get(url, { headers: sessionHeaders() });
+  const res = await axios.get(url, { headers: sessionHeaders(session) }); // Added session tracking here
   return res.data;
 }
 
