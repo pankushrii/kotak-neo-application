@@ -18,7 +18,7 @@ const proxyConfig = {
 // ------------------------------------------------------
 
 // From migration guide: fixed login base
-const FIXED_LOGIN_BASE = "https://kotaksecurities.com";
+const FIXED_LOGIN_BASE = "https://mis.kotaksecurities.com";
 const TOTP_LOGIN_URL = `${FIXED_LOGIN_BASE}/login/1.0/tradeApiLogin`;
 const MPIN_VALIDATE_URL = `${FIXED_LOGIN_BASE}/login/1.0/tradeApiValidate`;
 
