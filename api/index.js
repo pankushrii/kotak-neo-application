@@ -4,8 +4,8 @@ const axios = require("axios");
 const zlib = require("zlib");
 const cookieParser = require("cookie-parser");
 
-// IMPORT UPDATED MULTI-ACCOUNT CONFIG
-const { apiConfigs }  = require("./kotakConfig");
+// IMPORT MULTI-ACCOUNT CONFIG & CLIENT
+const { apiConfigs } = require("./kotakConfig");
 const { loginWithTotp, placeOrder, getOrders, getPositions } = require("./kotakClient");
 
 const app = express();
@@ -17,20 +17,19 @@ app.use(express.json());
 let SCRIP_CACHE = { updatedAt: 0, rows: [], type: null, meta: { sourceUrl: null, count: 0 } };
 const CACHE_DURATION_MS = 24 * 60 * 60 * 1000;
 
-// --- Session Helpers (Now tracks Account ID) ---
+// --- Session Helpers ---
 function getSessionFromReq(req) {
   return {
     baseUrl: req.cookies.baseUrl,
     sessionToken: req.cookies.sessionToken,
     sessionSid: req.cookies.sessionSid,
-    accountId: req.cookies.accountId || '1' // Tracks which account is active, defaults to '1'
+    accountId: req.cookies.accountId || '1'
   };
 }
 
 function sessionHeadersOrThrow(session) {
   if (!session.sessionToken) throw new Error("No sessionToken. Login first.");
   
-  // Grab the config for the active account
   const config = apiConfigs[session.accountId] || apiConfigs['1']; 
   
   return {
@@ -38,7 +37,7 @@ function sessionHeadersOrThrow(session) {
     "Content-Type": "application/json",
     "neo-fin-key": config.neoFinKey,
     Auth: session.sessionToken,
-    Authorization: config.authorization, // Uses the exact account token!
+    Authorization: config.authorization,
     ...(session.sessionSid && { sid: session.sessionSid })
   };
 }
@@ -69,7 +68,7 @@ function chooseBestScripFileUrl(candidates, baseUrl, isOptionChain) {
   });
 
   if (isOptionChain) {
-    const foFile = urls.find(u => /nse_fo/i.test(u) || /nfo/i.test(u));
+    const foFile = urls.find(u => /nse_fo|bse_fo|nfo|bfo/i.test(u));
     if (foFile) return foFile;
   }
   return urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0];
@@ -97,7 +96,7 @@ function parseScripMasterCsv(csvText, isOptionChain) {
     return {
       trdSymbol,
       name: cols[iName] || "",
-      exchSeg: cols[iExch] || (trdSymbol.includes("BSX") ? "bse_fo" : "nse_fo"),
+      exchSeg: cols[iExch] || (trdSymbol.includes("BSX") || trdSymbol.includes("SENSEX") ? "bse_fo" : "nse_fo"),
       token: cols[iToken] || "",
       pSymbol: cols[iPSymbol] || ""
     };
@@ -150,10 +149,8 @@ function parseExpiryFromToken(tokenStr) {
 
 // --- API ROUTES ---
 
-// Return configured accounts safely
 app.get("/api/auth/accounts", (req, res) => {
   try {
-    // FIX: Using apiConfigs (plural)
     const accounts = Object.keys(apiConfigs).map(key => {
       const mobile = apiConfigs[key].mobileNumber;
       return {
@@ -179,7 +176,7 @@ app.post("/api/auth/login", async (req, res) => {
     res.cookie("sessionToken", data.token || data.sessionToken, opt);
     res.cookie("baseUrl", data.baseUrl, opt);
     res.cookie("sessionSid", data.sid || "none", opt);
-    res.cookie("accountId", accountId, opt); // Store active account ID
+    res.cookie("accountId", accountId, opt);
     
     res.json({ success: true });
   } catch (err) { 
@@ -208,7 +205,7 @@ app.get("/api/option-chain", async (req, res) => {
     const cache = await fetchMasterScripCsvAndCache(false, session, true);
 
     const spot = parseFloat(spotPrice);
-    const range = 2000;
+    const range = symbol.toUpperCase() === "SENSEX" ? 4000 : 2000;
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -299,7 +296,6 @@ app.get("/api/positions", async (req, res) => {
     const session = getSessionFromReq(req);
     if (!session.sessionToken) return res.status(401).json({ error: "Unauthorized" });
 
-    // FIX: Using apiConfigs (plural)
     const config = apiConfigs[session.accountId] || apiConfigs['1'];
     
     const headers = {
@@ -318,22 +314,6 @@ app.get("/api/positions", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.get("/api/debug-cache", async (req, res) => {
-  try {
-    const session = getSessionFromReq(req);
-    const cache = await fetchMasterScripCsvAndCache(false, session, true);
-    
-    const firstTen = cache.rows.slice(0, 200);
-    
-    res.json({
-      totalRows: cache.rows.length,
-      sample: firstTen
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-// --- ADD THIS TO api/index.js ---
 app.get("/api/orders", async (req, res) => {
   try {
     const session = getSessionFromReq(req);
@@ -354,8 +334,6 @@ app.get("/api/orders", async (req, res) => {
     const url = `${cleanBaseUrl}/quick/user/orders`;
     
     const response = await axios.get(url, { headers });
-    
-    // Extract Kotak's nested array
     const orders = response.data?.data || response.data?.success || (Array.isArray(response.data) ? response.data : []);
     
     res.json(orders);
@@ -365,6 +343,140 @@ app.get("/api/orders", async (req, res) => {
       return res.status(err.response.status).json(err.response.data);
     }
     res.status(500).json({ error: err.message }); 
+  }
+});
+
+// --- 9:15 AM AUTOMATED STRANGLE (0.1 DELTA) ALGO FOR NIFTY & SENSEX ---
+app.post("/api/algo/execute-strangle-01", async (req, res) => {
+  try {
+    const { symbol = "NIFTY", spotPrice, customQuantity } = req.body;
+    const session = getSessionFromReq(req);
+    
+    if (!session.sessionToken) {
+      return res.status(401).json({ error: "Unauthorized. Please login." });
+    }
+
+    const spot = parseFloat(spotPrice);
+    if (!spot || isNaN(spot)) {
+      return res.status(400).json({ error: "Valid spotPrice is required." });
+    }
+
+    const cleanSymbol = symbol.toUpperCase();
+    const isSensex = cleanSymbol === "SENSEX" || cleanSymbol === "BSX";
+
+    // Standard Lot Sizes (NIFTY = 65, SENSEX = 20)
+    const lotSize = isSensex ? 20 : 65;
+    const orderQty = customQuantity ? parseInt(customQuantity) : lotSize;
+
+    // Fetch Master Option Chain Scrip
+    const cache = await fetchMasterScripCsvAndCache(false, session, true);
+    
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    // Filter relevant index contracts
+    const processed = cache.rows.map((r) => {
+      const rowName = (r.name || "").toString().toUpperCase();
+      const isMatch = isSensex 
+        ? (rowName === "BSX" || rowName === "BSE SENSEX" || rowName === "SENSEX")
+        : (rowName === "NIFTY");
+
+      if (!isMatch) return null;
+
+      const tokenStr = (r.token || "").toUpperCase();
+      const match = tokenStr.match(/(\d{2}[A-Z]{3}\d{2})(\d+)(?:\.\d+)?(CE|PE)$/);
+      if (!match) return null;
+
+      return {
+        ...r,
+        strike: parseFloat(match[2]),
+        type: match[3],
+        dateObj: parseExpiryFromToken(match[1])
+      };
+    }).filter(Boolean);
+
+    // Filter future expiries sorted by closest expiry
+    const futureRows = processed
+      .filter(r => r.dateObj.getTime() >= today.getTime())
+      .sort((a, b) => a.dateObj - b.dateObj);
+
+    if (!futureRows.length) {
+      return res.status(404).json({ error: `No option contracts found for ${cleanSymbol}.` });
+    }
+
+    const nearestExpiryTime = futureRows[0].dateObj.getTime();
+    const nearestContracts = futureRows.filter(r => r.dateObj.getTime() === nearestExpiryTime);
+
+    // Distance multiplier for ~0.1 Delta (~3.5% OTM for NIFTY, ~3.0% OTM for SENSEX)
+    const otmOffsetPercent = isSensex ? 0.030 : 0.035; 
+    const targetCallStrike = spot * (1 + otmOffsetPercent);
+    const targetPutStrike = spot * (1 - otmOffsetPercent);
+
+    // Find nearest strikes in Scrip Master
+    const callContracts = nearestContracts
+      .filter(r => r.type === "CE" && r.strike >= spot)
+      .sort((a, b) => Math.abs(a.strike - targetCallStrike) - Math.abs(b.strike - targetCallStrike));
+
+    const putContracts = nearestContracts
+      .filter(r => r.type === "PE" && r.strike <= spot)
+      .sort((a, b) => Math.abs(a.strike - targetPutStrike) - Math.abs(b.strike - targetPutStrike));
+
+    const selectedCE = callContracts[0];
+    const selectedPE = putContracts[0];
+
+    if (!selectedCE || !selectedPE) {
+      return res.status(400).json({ error: "Could not identify 0.1 Delta Call/Put contracts." });
+    }
+
+    console.log(`🚀 [Algo] Executing 0.1 Delta Strangle for ${cleanSymbol}: CE=${selectedCE.trdSymbol}, PE=${selectedPE.trdSymbol}, Qty=${orderQty}`);
+
+    // Order Payloads (placeOrder handles exchange assignment)
+    const ceOrderPayload = {
+      trading_symbol: selectedCE.trdSymbol,
+      quantity: String(orderQty),
+      priceType: "MKT",
+      side: "SELL",
+      product: "NRML"
+    };
+
+    const peOrderPayload = {
+      trading_symbol: selectedPE.trdSymbol,
+      quantity: String(orderQty),
+      priceType: "MKT",
+      side: "SELL",
+      product: "NRML"
+    };
+
+    // Execute Sell CE and Sell PE simultaneously
+    const [ceResult, peResult] = await Promise.all([
+      placeOrder(ceOrderPayload, session),
+      placeOrder(peOrderPayload, session)
+    ]);
+
+    res.json({
+      success: true,
+      message: `${cleanSymbol} 0.1 Delta Strangle Executed Successfully!`,
+      details: {
+        symbol: cleanSymbol,
+        expiry: selectedCE.dateObj.toISOString().split("T")[0],
+        CE: { symbol: selectedCE.trdSymbol, strike: selectedCE.strike, response: ceResult },
+        PE: { symbol: selectedPE.trdSymbol, strike: selectedPE.strike, response: peResult }
+      }
+    });
+
+  } catch (err) {
+    console.error("❌ [Strangle Execution Error]:", err);
+    res.status(500).json({ error: err.message || "Failed to execute strangle." });
+  }
+});
+
+app.get("/api/debug-cache", async (req, res) => {
+  try {
+    const session = getSessionFromReq(req);
+    const cache = await fetchMasterScripCsvAndCache(false, session, true);
+    res.json({ totalRows: cache.rows.length, sample: cache.rows.slice(0, 200) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
