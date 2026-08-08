@@ -1,6 +1,5 @@
 import axios from "axios";
 
-// CRITICAL: withCredentials: true ensures cookies are sent/received in every request
 const api = axios.create({ 
   baseURL: "/api",
   withCredentials: true 
@@ -8,11 +7,10 @@ const api = axios.create({
 
 export const ApiClient = {
 
-  // Add this new function
   getAccounts() {
     return api.get("/auth/accounts").then((r) => r.data);
   },
-  // --- UPDATED LOGIN METHOD ---
+
   login(credentials) {
     return api.post("/auth/login", credentials).then((r) => r.data);
   },
@@ -26,7 +24,7 @@ export const ApiClient = {
   },
 
   placeOrder(body) {
-    console.log("placeOrder from apiClient",body);
+    console.log("placeOrder from apiClient", body);
     return api.post("/place-order", body).then((r) => r.data);
   },
 
@@ -47,7 +45,7 @@ export const ApiClient = {
   getOptionChain(symbol, spotPrice) {
     console.log(`📈 [Frontend]: Fetching Option Chain for ${symbol}...`);
     return api
-      .get("/option-chain", { params: { symbol: symbol, spotPrice: spotPrice} })
+      .get("/option-chain", { params: { symbol: symbol, spotPrice: spotPrice } })
       .then((r) => r.data);
   },
 
@@ -60,5 +58,11 @@ export const ApiClient = {
         } 
       })
       .then((r) => r.data);
+  },
+
+  // ⚡ AUTOMATED 0.1 DELTA STRANGLE TRIGGER METHOD
+  executeStrangle01(payload) {
+    console.log("⚡ [Frontend] Triggering 0.1 Delta Strangle...", payload);
+    return api.post("/algo/execute-strangle-01", payload).then((r) => r.data);
   }
 };
