@@ -5,6 +5,8 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
   const [indexSymbol, setIndexSymbol] = useState("NIFTY");
   const [spotPrice, setSpotPrice] = useState(indexSymbol === "NIFTY" ? "24500" : "80000");
   const [customQty, setCustomQty] = useState("");
+  const [orderType, setOrderType] = useState("MKT"); // "MKT" or "L"
+  const [limitBuffer, setLimitBuffer] = useState("1.0"); // 1% buffer for limit execution
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState(null);
 
@@ -23,23 +25,29 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
     const defaultQty = indexSymbol === "NIFTY" ? 65 : 20;
     const finalQty = customQty ? parseInt(customQty) : defaultQty;
 
-    const confirmMsg = `Execute 9:15 AM 0.1 Delta Strangle?\n\nIndex: ${indexSymbol}\nSpot Price: ₹${spotPrice}\nQuantity: ${finalQty} units (${finalQty / defaultQty} Lot)\nSide: SELL CE + SELL PE`;
+    const confirmMsg = `Execute 9:15 AM 0.1 Delta Strangle?\n\nIndex: ${indexSymbol}\nSpot Price: ₹${spotPrice}\nQuantity: ${finalQty} units (${finalQty / defaultQty} Lot)\nOrder Type: ${orderType === "MKT" ? "MARKET" : `LIMIT (${limitBuffer}% Buffer)`}\nSide: SELL CE + SELL PE`;
 
     if (!window.confirm(confirmMsg)) return;
 
     setLoading(true);
-    setStatus({ type: "info", text: "⚡ Finding 0.1 Delta strikes & placing SELL orders..." });
+    setStatus({ type: "info", text: `⚡ Finding 0.1 Delta strikes & placing ${orderType} SELL orders...` });
 
     try {
       const res = await ApiClient.executeStrangle01({
         symbol: indexSymbol,
         spotPrice: parseFloat(spotPrice),
-        customQuantity: finalQty
+        customQuantity: finalQty,
+        orderType: orderType,
+        limitBufferPercent: parseFloat(limitBuffer || 0)
       });
+
+      const priceTypeTag = res.details.orderType === "L" ? "LIMIT" : "MARKET";
+      const cePriceInfo = res.details.CE.limitPrice !== "0" ? ` @ ₹${res.details.CE.limitPrice}` : "";
+      const pePriceInfo = res.details.PE.limitPrice !== "0" ? ` @ ₹${res.details.PE.limitPrice}` : "";
 
       setStatus({
         type: "success",
-        text: `✅ ${res.message}\n• CE: ${res.details.CE.symbol}\n• PE: ${res.details.PE.symbol}`
+        text: `✅ ${res.message}\n• CE: ${res.details.CE.symbol}${cePriceInfo} [${priceTypeTag}]\n• PE: ${res.details.PE.symbol}${pePriceInfo} [${priceTypeTag}]`
       });
 
       if (onOrderExecuted) onOrderExecuted();
@@ -83,6 +91,27 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           </div>
         </div>
 
+        {/* Order Type Toggle (Market vs Limit) */}
+        <div className="form-row">
+          <label>Order Type</label>
+          <div className="mode-toggle">
+            <button
+              className={orderType === "MKT" ? "active" : ""}
+              onClick={() => setOrderType("MKT")}
+              type="button"
+            >
+              Market (MKT)
+            </button>
+            <button
+              className={orderType === "L" ? "active" : ""}
+              onClick={() => setOrderType("L")}
+              type="button"
+            >
+              Limit (LMT)
+            </button>
+          </div>
+        </div>
+
         {/* Spot Price Input */}
         <div className="form-row">
           <label>{indexSymbol} Spot Price (LTP)</label>
@@ -94,7 +123,7 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           />
         </div>
 
-        {/* Quantity / Lot Input */}
+        {/* Quantity Input */}
         <div className="form-row">
           <label>Quantity (Default: {indexSymbol === "NIFTY" ? "65" : "20"} / lot)</label>
           <input
@@ -105,7 +134,21 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           />
         </div>
 
-        {/* Execute Action */}
+        {/* Limit Buffer % Input (Only visible when Limit is selected) */}
+        {orderType === "L" && (
+          <div className="form-row">
+            <label>Limit Slippage Buffer (% below LTP)</label>
+            <input
+              type="number"
+              step="0.1"
+              value={limitBuffer}
+              onChange={(e) => setLimitBuffer(e.target.value)}
+              placeholder="e.g. 1.0"
+            />
+          </div>
+        )}
+
+        {/* Execute Button */}
         <div className="form-row" style={{ justifyContent: "flex-end" }}>
           <label>&nbsp;</label>
           <button
@@ -123,14 +166,19 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
               boxShadow: "0 4px 12px rgba(239, 68, 68, 0.3)"
             }}
           >
-            {loading ? "⚡ Placing Orders..." : `⚡ Sell 0.1 Delta ${indexSymbol} Strangle`}
+            {loading 
+              ? "⚡ Placing Orders..." 
+              : `⚡ Sell 0.1 Delta ${indexSymbol} (${orderType === "MKT" ? "Market" : "Limit"})`}
           </button>
         </div>
       </div>
 
       {/* Execution Feedback Banner */}
       {status && (
-        <div className={`message ${status.type === "success" ? "success" : status.type === "error" ? "error" : ""}`} style={{ marginTop: "16px", whiteSpace: "pre-line" }}>
+        <div 
+          className={`message ${status.type === "success" ? "success" : status.type === "error" ? "error" : ""}`} 
+          style={{ marginTop: "16px", whiteSpace: "pre-line" }}
+        >
           {status.text}
         </div>
       )}
