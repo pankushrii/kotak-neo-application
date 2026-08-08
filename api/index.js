@@ -346,10 +346,17 @@ app.get("/api/orders", async (req, res) => {
   }
 });
 
-// --- 9:15 AM AUTOMATED STRANGLE (0.1 DELTA) ALGO FOR NIFTY & SENSEX ---
+// --- 9:15 AM AUTOMATED STRANGLE (0.1 DELTA) ALGO WITH MARKET / LIMIT SUPPORT ---
 app.post("/api/algo/execute-strangle-01", async (req, res) => {
   try {
-    const { symbol = "NIFTY", spotPrice, customQuantity } = req.body;
+    const { 
+      symbol = "NIFTY", 
+      spotPrice, 
+      customQuantity, 
+      orderType = "MKT", // 'MKT' or 'L'
+      limitBufferPercent = 2 // % buffer over LTP for Limit SELL orders to ensure fill
+    } = req.body;
+
     const session = getSessionFromReq(req);
     
     if (!session.sessionToken) {
@@ -428,13 +435,45 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
       return res.status(400).json({ error: "Could not identify 0.1 Delta Call/Put contracts." });
     }
 
-    console.log(`🚀 [Algo] Executing 0.1 Delta Strangle for ${cleanSymbol}: CE=${selectedCE.trdSymbol}, PE=${selectedPE.trdSymbol}, Qty=${orderQty}`);
+    // Determine Prices if LIMIT order is selected
+    let cePrice = "0";
+    let pePrice = "0";
 
-    // Order Payloads (placeOrder handles exchange assignment)
+    if (orderType === "L") {
+      const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
+      const headers = sessionHeadersOrThrow(session);
+
+      // Fetch LTP for selected CE and PE
+      const [ceLtpRes, peLtpRes] = await Promise.all([
+        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${selectedCE.exchSeg}|${selectedCE.pSymbol}/ltp`, { headers }).catch(() => null),
+        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${selectedPE.exchSeg}|${selectedPE.pSymbol}/ltp`, { headers }).catch(() => null)
+      ]);
+
+      const rawCeLtp = parseFloat(ceLtpRes?.data?.data?.ltp || ceLtpRes?.data?.ltp || 0);
+      const rawPeLtp = parseFloat(peLtpRes?.data?.data?.ltp || peLtpRes?.data?.ltp || 0);
+
+      // For SELL Limit orders, apply a small buffer percentage below/at LTP to guarantee execution
+      const bufferFactor = 1 - (parseFloat(limitBufferPercent) / 100);
+      cePrice = rawCeLtp > 0 ? (rawCeLtp * bufferFactor).toFixed(2) : "0";
+      pePrice = rawPeLtp > 0 ? (rawPeLtp * bufferFactor).toFixed(2) : "0";
+
+      // Fallback to MKT if LTP fetch fails
+      if (cePrice === "0" || pePrice === "0") {
+        console.warn("⚠️ Could not fetch LTP for Limit order. Falling back to Market Order.");
+      }
+    }
+
+    const isLimitActive = orderType === "L" && cePrice !== "0" && pePrice !== "0";
+    const finalPriceType = isLimitActive ? "L" : "MKT";
+
+    console.log(`🚀 [Algo] Executing 0.1 Delta Strangle for ${cleanSymbol}: CE=${selectedCE.trdSymbol}, PE=${selectedPE.trdSymbol}, Qty=${orderQty}, OrderType=${finalPriceType}`);
+
+    // Construct Payloads
     const ceOrderPayload = {
       trading_symbol: selectedCE.trdSymbol,
       quantity: String(orderQty),
-      priceType: "MKT",
+      priceType: finalPriceType,
+      price: finalPriceType === "L" ? cePrice : "0",
       side: "SELL",
       product: "NRML"
     };
@@ -442,7 +481,8 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
     const peOrderPayload = {
       trading_symbol: selectedPE.trdSymbol,
       quantity: String(orderQty),
-      priceType: "MKT",
+      priceType: finalPriceType,
+      price: finalPriceType === "L" ? pePrice : "0",
       side: "SELL",
       product: "NRML"
     };
@@ -455,12 +495,13 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
 
     res.json({
       success: true,
-      message: `${cleanSymbol} 0.1 Delta Strangle Executed Successfully!`,
+      message: `${cleanSymbol} 0.1 Delta Strangle Executed Successfully! (${finalPriceType} Orders)`,
       details: {
         symbol: cleanSymbol,
+        orderType: finalPriceType,
         expiry: selectedCE.dateObj.toISOString().split("T")[0],
-        CE: { symbol: selectedCE.trdSymbol, strike: selectedCE.strike, response: ceResult },
-        PE: { symbol: selectedPE.trdSymbol, strike: selectedPE.strike, response: peResult }
+        CE: { symbol: selectedCE.trdSymbol, strike: selectedCE.strike, limitPrice: cePrice, response: ceResult },
+        PE: { symbol: selectedPE.trdSymbol, strike: selectedPE.strike, limitPrice: pePrice, response: peResult }
       }
     });
 
