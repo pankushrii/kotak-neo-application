@@ -346,15 +346,16 @@ app.get("/api/orders", async (req, res) => {
   }
 });
 
-// --- 9:15 AM AUTOMATED STRANGLE (0.1 DELTA) ALGO WITH MARKET / LIMIT SUPPORT ---
+// --- 9:15 AM AUTOMATED STRANGLE (0.1 DELTA) ALGO FIX ---
 app.post("/api/algo/execute-strangle-01", async (req, res) => {
   try {
     const { 
       symbol = "NIFTY", 
       spotPrice, 
       customQuantity, 
-      orderType = "MKT", // 'MKT' or 'L'
-      limitBufferPercent = 2 // % buffer over LTP for Limit SELL orders to ensure fill
+      orderType = "L", // Default to LIMIT to prevent stCode 1041
+      limitBufferPercent = 1,
+      fallbackPrice = 5 // Fallback price (in ₹) if LTP is 0 or unavailable
     } = req.body;
 
     const session = getSessionFromReq(req);
@@ -371,17 +372,15 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
     const cleanSymbol = symbol.toUpperCase();
     const isSensex = cleanSymbol === "SENSEX" || cleanSymbol === "BSX";
 
-    // Standard Lot Sizes (NIFTY = 65, SENSEX = 20)
     const lotSize = isSensex ? 20 : 65;
     const orderQty = customQuantity ? parseInt(customQuantity) : lotSize;
 
-    // Fetch Master Option Chain Scrip
+    // 1. Fetch Master Option Chain Scrip
     const cache = await fetchMasterScripCsvAndCache(false, session, true);
     
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    // Filter relevant index contracts
     const processed = cache.rows.map((r) => {
       const rowName = (r.name || "").toString().toUpperCase();
       const isMatch = isSensex 
@@ -402,7 +401,6 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
       };
     }).filter(Boolean);
 
-    // Filter future expiries sorted by closest expiry
     const futureRows = processed
       .filter(r => r.dateObj.getTime() >= today.getTime())
       .sort((a, b) => a.dateObj - b.dateObj);
@@ -414,12 +412,11 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
     const nearestExpiryTime = futureRows[0].dateObj.getTime();
     const nearestContracts = futureRows.filter(r => r.dateObj.getTime() === nearestExpiryTime);
 
-    // Distance multiplier for ~0.1 Delta (~3.5% OTM for NIFTY, ~3.0% OTM for SENSEX)
+    // Distance offset for ~0.1 Delta
     const otmOffsetPercent = isSensex ? 0.030 : 0.035; 
     const targetCallStrike = spot * (1 + otmOffsetPercent);
     const targetPutStrike = spot * (1 - otmOffsetPercent);
 
-    // Find nearest strikes in Scrip Master
     const callContracts = nearestContracts
       .filter(r => r.type === "CE" && r.strike >= spot)
       .sort((a, b) => Math.abs(a.strike - targetCallStrike) - Math.abs(b.strike - targetCallStrike));
@@ -435,45 +432,60 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
       return res.status(400).json({ error: "Could not identify 0.1 Delta Call/Put contracts." });
     }
 
-    // Determine Prices if LIMIT order is selected
-    let cePrice = "0";
-    let pePrice = "0";
+    // 2. Fetch LTP for selected CE & PE via standard quotes API
+    let rawCeLtp = 0;
+    let rawPeLtp = 0;
 
-    if (orderType === "L") {
+    try {
       const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
       const headers = sessionHeadersOrThrow(session);
+      const quotesUrl = `${cleanBaseUrl}/quotes/v1/quotes`;
 
-      // Fetch LTP for selected CE and PE
-      const [ceLtpRes, peLtpRes] = await Promise.all([
-        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${selectedCE.exchSeg}|${selectedCE.pSymbol}/ltp`, { headers }).catch(() => null),
-        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${selectedPE.exchSeg}|${selectedPE.pSymbol}/ltp`, { headers }).catch(() => null)
-      ]);
+      const quotesPayload = {
+        instrumentTokens: [
+          { instrumentToken: String(selectedCE.token || selectedCE.pSymbol), exchangeSegment: selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo") },
+          { instrumentToken: String(selectedPE.token || selectedPE.pSymbol), exchangeSegment: selectedPE.exchSeg || (isSensex ? "bse_fo" : "nse_fo") }
+        ],
+        quoteType: "ltp"
+      };
 
-      const rawCeLtp = parseFloat(ceLtpRes?.data?.data?.ltp || ceLtpRes?.data?.ltp || 0);
-      const rawPeLtp = parseFloat(peLtpRes?.data?.data?.ltp || peLtpRes?.data?.ltp || 0);
+      const quotesRes = await axios.post(quotesUrl, quotesPayload, { headers });
+      const quoteItems = quotesRes.data?.data || quotesRes.data || [];
 
-      // For SELL Limit orders, apply a small buffer percentage below/at LTP to guarantee execution
-      const bufferFactor = 1 - (parseFloat(limitBufferPercent) / 100);
-      cePrice = rawCeLtp > 0 ? (rawCeLtp * bufferFactor).toFixed(2) : "0";
-      pePrice = rawPeLtp > 0 ? (rawPeLtp * bufferFactor).toFixed(2) : "0";
-
-      // Fallback to MKT if LTP fetch fails
-      if (cePrice === "0" || pePrice === "0") {
-        console.warn("⚠️ Could not fetch LTP for Limit order. Falling back to Market Order.");
+      if (Array.isArray(quoteItems)) {
+        quoteItems.forEach((item) => {
+          const ltpVal = parseFloat(item.ltp || item.lastPrice || 0);
+          if (String(item.instrumentToken) === String(selectedCE.token) || String(item.pSymbol) === String(selectedCE.pSymbol)) {
+            rawCeLtp = ltpVal;
+          }
+          if (String(item.instrumentToken) === String(selectedPE.token) || String(item.pSymbol) === String(selectedPE.pSymbol)) {
+            rawPeLtp = ltpVal;
+          }
+        });
       }
+    } catch (quoteErr) {
+      console.warn("⚠️ Quotes API failed, applying fallback price:", quoteErr.message);
     }
 
-    const isLimitActive = orderType === "L" && cePrice !== "0" && pePrice !== "0";
-    const finalPriceType = isLimitActive ? "L" : "MKT";
+    // Calculate Limit Prices for SELL orders (apply buffer below LTP or fallback price)
+    const bufferFactor = 1 - (parseFloat(limitBufferPercent) / 100);
 
-    console.log(`🚀 [Algo] Executing 0.1 Delta Strangle for ${cleanSymbol}: CE=${selectedCE.trdSymbol}, PE=${selectedPE.trdSymbol}, Qty=${orderQty}, OrderType=${finalPriceType}`);
+    const finalCePrice = rawCeLtp > 0 
+      ? (rawCeLtp * bufferFactor).toFixed(2) 
+      : parseFloat(fallbackPrice).toFixed(2);
 
-    // Construct Payloads
+    const finalPePrice = rawPeLtp > 0 
+      ? (rawPeLtp * bufferFactor).toFixed(2) 
+      : parseFloat(fallbackPrice).toFixed(2);
+
+    console.log(`🚀 [Algo] Executing 0.1 Delta Strangle: CE=${selectedCE.trdSymbol} @ ₹${finalCePrice}, PE=${selectedPE.trdSymbol} @ ₹${finalPePrice}`);
+
+    // Construct LIMIT SELL Payloads
     const ceOrderPayload = {
       trading_symbol: selectedCE.trdSymbol,
       quantity: String(orderQty),
-      priceType: finalPriceType,
-      price: finalPriceType === "L" ? cePrice : "0",
+      priceType: "L",
+      price: finalCePrice,
       side: "SELL",
       product: "NRML"
     };
@@ -481,8 +493,8 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
     const peOrderPayload = {
       trading_symbol: selectedPE.trdSymbol,
       quantity: String(orderQty),
-      priceType: finalPriceType,
-      price: finalPriceType === "L" ? pePrice : "0",
+      priceType: "L",
+      price: finalPePrice,
       side: "SELL",
       product: "NRML"
     };
@@ -495,21 +507,21 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
 
     res.json({
       success: true,
-      message: `${cleanSymbol} 0.1 Delta Strangle Executed Successfully! (${finalPriceType} Orders)`,
+      message: `${cleanSymbol} 0.1 Delta Strangle Executed (Limit Orders)!`,
       details: {
         symbol: cleanSymbol,
-        orderType: finalPriceType,
-        expiry: selectedCE.dateObj.toISOString().split("T")[0],
-        CE: { symbol: selectedCE.trdSymbol, strike: selectedCE.strike, limitPrice: cePrice, response: ceResult },
-        PE: { symbol: selectedPE.trdSymbol, strike: selectedPE.strike, limitPrice: pePrice, response: peResult }
+        orderType: "L",
+        CE: { symbol: selectedCE.trdSymbol, strike: selectedCE.strike, limitPrice: finalCePrice, response: ceResult },
+        PE: { symbol: selectedPE.trdSymbol, strike: selectedPE.strike, limitPrice: finalPePrice, response: peResult }
       }
     });
 
   } catch (err) {
-    console.error("❌ [Strangle Execution Error]:", err);
-    res.status(500).json({ error: err.message || "Failed to execute strangle." });
+    console.error("❌ [Strangle Execution Error]:", err.response?.data || err.message);
+    res.status(500).json({ error: err.response?.data?.errMsg || err.message });
   }
 });
+
 
 app.get("/api/debug-cache", async (req, res) => {
   try {
