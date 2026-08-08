@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { LoginPanel } from "./components/LoginPanel";
 import { PlaceOrderForm } from "./components/PlaceOrderForm";
 import { PositionsTable } from "./components/PositionsTable";
 import { OrdersTable } from "./components/OrdersTable";
+import { StrangleAlgoPanel } from "./components/StrangleAlgoPanel"; // 👈 IMPORTED HERE
 import { ApiClient } from "./apiClient";
 import "./styles.css";
 
@@ -42,15 +43,12 @@ function App() {
     }
   };
 
-  // Global Logout Handler
   const handleLogout = async () => {
     try {
-      // 1. Tell backend to clear cookies
       await ApiClient.logout(); 
     } catch (err) {
       console.error("Logout failed on backend", err);
     } finally {
-      // 2. Wipe frontend state and force a clean reload
       setHasSession(false);
       window.location.reload(); 
     }
@@ -67,7 +65,7 @@ function App() {
   return (
     <div className="app-container">
       
-      {/* --- MODERN STICKY HEADER --- */}
+      {/* TOP HEADER */}
       <header className="app-header">
         <div className="logo">
           <span className="logo-icon">⚡</span>
@@ -98,11 +96,10 @@ function App() {
         </div>
       </header>
 
-      {/* --- MAIN CONTENT --- */}
+      {/* MAIN CONTENT */}
       <main className="main-content container">
         {banner && <div className="message success" style={{ marginBottom: '16px' }}>{banner}</div>}
 
-        {/* LOGIN: show only when not logged in */}
         {!hasSession && (
           <LoginPanel
             onLoggedIn={async () => {
@@ -114,7 +111,6 @@ function App() {
           />
         )}
 
-        {/* DASHBOARD */}
         {hasSession && (
           <>
             <div className="nav-tabs">
@@ -139,13 +135,25 @@ function App() {
             </div>
 
             {activeTab === "trade" && (
-              <PlaceOrderForm
-                onOrderPlaced={() => {
-                  setBanner("Order request sent. Refreshing…");
-                  setTimeout(() => setBanner(""), 2500);
-                  refreshData();
-                }}
-              />
+              <>
+                {/* ⚡ 0.1 DELTA STRANGLE ALGO PANEL */}
+                <StrangleAlgoPanel
+                  onOrderExecuted={() => {
+                    setBanner("Strangle orders placed successfully. Refreshing positions...");
+                    setTimeout(() => setBanner(""), 3000);
+                    refreshData();
+                  }}
+                />
+
+                {/* MANUAL PLACE ORDER FORM */}
+                <PlaceOrderForm
+                  onOrderPlaced={() => {
+                    setBanner("Order request sent. Refreshing…");
+                    setTimeout(() => setBanner(""), 2500);
+                    refreshData();
+                  }}
+                />
+              </>
             )}
 
             {activeTab === "positions" && (
