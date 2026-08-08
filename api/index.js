@@ -353,9 +353,9 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
       symbol = "NIFTY", 
       spotPrice, 
       customQuantity, 
-      orderType = "L", // Default to LIMIT to prevent stCode 1041
+      orderType = "L", 
       limitBufferPercent = 1,
-      fallbackPrice = 5 // Fallback price (in ₹) if LTP is 0 or unavailable
+      fallbackPrice = 5 
     } = req.body;
 
     const session = getSessionFromReq(req);
@@ -375,7 +375,7 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
     const lotSize = isSensex ? 20 : 65;
     const orderQty = customQuantity ? parseInt(customQuantity) : lotSize;
 
-    // 1. Fetch Master Option Chain Scrip
+    // Fetch Master Option Chain Scrip
     const cache = await fetchMasterScripCsvAndCache(false, session, true);
     
     const today = new Date();
@@ -432,42 +432,28 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
       return res.status(400).json({ error: "Could not identify 0.1 Delta Call/Put contracts." });
     }
 
-    // 2. Fetch LTP for selected CE & PE via standard quotes API
+    // Fetch Individual LTPs using the exact Kotak LTP route
     let rawCeLtp = 0;
     let rawPeLtp = 0;
 
+    const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
+    const headers = sessionHeadersOrThrow(session);
+
     try {
-      const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
-      const headers = sessionHeadersOrThrow(session);
-      const quotesUrl = `${cleanBaseUrl}/quotes/v1/quotes`;
+      const exch = selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo");
+      
+      const [ceRes, peRes] = await Promise.all([
+        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedCE.pSymbol || selectedCE.trdSymbol}/ltp`, { headers }).catch(() => null),
+        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedPE.pSymbol || selectedPE.trdSymbol}/ltp`, { headers }).catch(() => null)
+      ]);
 
-      const quotesPayload = {
-        instrumentTokens: [
-          { instrumentToken: String(selectedCE.token || selectedCE.pSymbol), exchangeSegment: selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo") },
-          { instrumentToken: String(selectedPE.token || selectedPE.pSymbol), exchangeSegment: selectedPE.exchSeg || (isSensex ? "bse_fo" : "nse_fo") }
-        ],
-        quoteType: "ltp"
-      };
-
-      const quotesRes = await axios.post(quotesUrl, quotesPayload, { headers });
-      const quoteItems = quotesRes.data?.data || quotesRes.data || [];
-
-      if (Array.isArray(quoteItems)) {
-        quoteItems.forEach((item) => {
-          const ltpVal = parseFloat(item.ltp || item.lastPrice || 0);
-          if (String(item.instrumentToken) === String(selectedCE.token) || String(item.pSymbol) === String(selectedCE.pSymbol)) {
-            rawCeLtp = ltpVal;
-          }
-          if (String(item.instrumentToken) === String(selectedPE.token) || String(item.pSymbol) === String(selectedPE.pSymbol)) {
-            rawPeLtp = ltpVal;
-          }
-        });
-      }
+      rawCeLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || 0);
+      rawPeLtp = parseFloat(peRes?.data?.data?.ltp || peRes?.data?.ltp || 0);
     } catch (quoteErr) {
-      console.warn("⚠️ Quotes API failed, applying fallback price:", quoteErr.message);
+      console.warn("⚠️ Quotes lookup skipped/failed, applying fallback price:", quoteErr.message);
     }
 
-    // Calculate Limit Prices for SELL orders (apply buffer below LTP or fallback price)
+    // Calculate Limit Prices for SELL orders
     const bufferFactor = 1 - (parseFloat(limitBufferPercent) / 100);
 
     const finalCePrice = rawCeLtp > 0 
@@ -480,7 +466,6 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
 
     console.log(`🚀 [Algo] Executing 0.1 Delta Strangle: CE=${selectedCE.trdSymbol} @ ₹${finalCePrice}, PE=${selectedPE.trdSymbol} @ ₹${finalPePrice}`);
 
-    // Construct LIMIT SELL Payloads
     const ceOrderPayload = {
       trading_symbol: selectedCE.trdSymbol,
       quantity: String(orderQty),
@@ -499,7 +484,7 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
       product: "NRML"
     };
 
-    // Execute Sell CE and Sell PE simultaneously
+    // Execute Sell CE and Sell PE concurrently
     const [ceResult, peResult] = await Promise.all([
       placeOrder(ceOrderPayload, session),
       placeOrder(peOrderPayload, session)
@@ -521,7 +506,6 @@ app.post("/api/algo/execute-strangle-01", async (req, res) => {
     res.status(500).json({ error: err.response?.data?.errMsg || err.message });
   }
 });
-
 
 app.get("/api/debug-cache", async (req, res) => {
   try {
