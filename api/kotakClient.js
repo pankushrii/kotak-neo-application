@@ -6,7 +6,7 @@ const { apiConfigs } = require("./kotakConfig");
 const { setSession, getSession } = require("./sessionStore");
 
 // ---------- SEBI MANDATE PROXY CONFIGURATION ----------
-const PROXY_URL = process.env.PROXY_URL || "http://140.245.254.194:8080";
+const PROXY_URL = process.env.PROXY_URL || "http://140.245.254.194:7378";
 
 // Helper to generate a fresh, non-blocking agent for single-shot fast execution
 function createFreshProxyAgent() {
