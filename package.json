@@ -11,6 +11,8 @@
     "axios": "^1.7.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
-    "express": "^4.19.0"
+    "express": "^4.19.0",
+    "https-proxy-agent": "^7.0.2",
+    "ws": "^8.16.0"
   }
 }
