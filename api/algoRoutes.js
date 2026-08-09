@@ -40,6 +40,7 @@ function parseExpiryFromToken(tokenStr) {
 }
 
 // 🎯 GET /api/algo/spot-price (Fetch Live NIFTY / SENSEX Spot Value)
+// 🎯 GET /api/algo/spot-price (Fetch Live NIFTY / SENSEX Spot Value)
 router.get("/spot-price", async (req, res) => {
   console.log("──────────────────────────────────────────────────");
   console.log("📥 [Spot Price Route] GET /api/algo/spot-price called for symbol:", req.query.symbol);
@@ -53,42 +54,50 @@ router.get("/spot-price", async (req, res) => {
     const cleanSymbol = symbol.toUpperCase();
     const isSensex = cleanSymbol === "SENSEX" || cleanSymbol === "BSX";
 
-    const cache = req.app.get("SCRIP_CACHE");
+    // Kotak Neo Index Spot Tokens
+    // NIFTY 50: nse_cm | Token: 26000 (or nse_idx | Nifty 50)
+    // SENSEX: bse_cm | Token: 1
     let spotToken = isSensex ? "1" : "26000";
-    let exch = isSensex ? "bse_idx" : "nse_idx";
+    let exch = isSensex ? "bse_cm" : "nse_cm";
 
+    // Check Scrip Master specifically for INDEX instrument types (not OPTIDX or options)
+    const cache = req.app.get("SCRIP_CACHE");
     if (cache && cache.rows && cache.rows.length) {
       const idxRow = cache.rows.find(r => {
-        const name = (r.name || r.trdSymbol || "").toUpperCase();
-        return isSensex 
-          ? (name === "SENSEX" || name === "BSX" || name === "BSE SENSEX")
-          : (name === "NIFTY" || name === "NIFTY 50" || name === "NIFTY50");
+        const trd = (r.trdSymbol || "").toUpperCase();
+        const name = (r.name || "").toUpperCase();
+        const seg = (r.exchSeg || "").toLowerCase();
+        
+        // Ensure it's not an Option or Future contract
+        const isNotOption = !trd.endsWith("CE") && !trd.endsWith("PE") && !trd.includes("FUT");
+        
+        if (isSensex) {
+          return isNotOption && (trd === "SENSEX" || trd === "BSX" || seg.includes("bse_cm"));
+        } else {
+          return isNotOption && (trd === "NIFTY 50" || trd === "NIFTY50" || (name === "NIFTY" && seg.includes("nse_cm")));
+        }
       });
 
       if (idxRow && (idxRow.token || idxRow.pSymbol)) {
         spotToken = idxRow.pSymbol || idxRow.token;
         exch = idxRow.exchSeg || exch;
-        console.log(`🔎 [Spot Scrip Master Hit] Found token: ${spotToken} on exchange: ${exch}`);
+        console.log(`🔎 [Spot Scrip Master Index Hit] Symbol: ${idxRow.trdSymbol} | Token: ${spotToken} | Exch: ${exch}`);
       }
     }
 
     const primaryUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${encodeURIComponent(spotToken)}/ltp`;
     console.log(`📤 [Spot Price Request] GET ${primaryUrl}`);
 
-    let response = await axios.get(primaryUrl, { headers, timeout: 4000 }).catch(() => null);
+    let response = await axios.get(primaryUrl, { headers, timeout: 4000 }).catch(err => {
+      console.warn("⚠️ [Spot Price Primary Failed]:", err.response?.data || err.message);
+      return null;
+    });
 
-    // Fallback 1: Text Symbol 'Nifty 50' or 'SENSEX'
-    if (!response || response.data?.fault || response.data?.error) {
+    // Fallback: Try Index Segment (nse_idx | Nifty 50)
+    if (!response || !response.data || response.data?.fault) {
       const altSymbol = isSensex ? "SENSEX" : "Nifty 50";
       const altUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${isSensex ? "bse_idx" : "nse_idx"}%7C${encodeURIComponent(altSymbol)}/ltp`;
-      console.log(`🔄 [Spot Price Fallback 1] GET ${altUrl}`);
-      response = await axios.get(altUrl, { headers, timeout: 4000 }).catch(() => null);
-    }
-
-    // Fallback 2: Cash market segment
-    if (!response || response.data?.fault || response.data?.error) {
-      const altUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${isSensex ? "bse_cm" : "nse_cm"}%7C${spotToken}/ltp`;
-      console.log(`🔄 [Spot Price Fallback 2] GET ${altUrl}`);
+      console.log(`🔄 [Spot Price Fallback] GET ${altUrl}`);
       response = await axios.get(altUrl, { headers, timeout: 4000 }).catch(() => null);
     }
 
