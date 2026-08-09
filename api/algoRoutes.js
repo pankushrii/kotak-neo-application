@@ -6,7 +6,6 @@ const router = express.Router();
 const { apiConfigs } = require("./kotakConfig");
 const { placeOrder } = require("./kotakClient");
 
-// --- Session & Header Helpers ---
 function getSessionFromReq(req) {
   return {
     baseUrl: req.cookies.baseUrl,
@@ -39,11 +38,32 @@ function parseExpiryFromToken(tokenStr) {
   return new Date(2000 + parseInt(match[3]), months.indexOf(match[2]), parseInt(match[1]));
 }
 
-// 📈 Live Strangle Combination Preview (POST /api/algo/strangle-preview)
-router.post("/strangle-preview", async (req, res) => {
-  console.log("──────────────────────────────────────────────────");
-  console.log("📥 [Algo Route] POST /api/algo/strangle-preview received payload:", JSON.stringify(req.body));
+// 🎯 GET /api/algo/spot-price (Fetch Live NIFTY / SENSEX Spot Value)
+router.get("/spot-price", async (req, res) => {
+  try {
+    const { symbol = "NIFTY" } = req.query;
+    const session = getSessionFromReq(req);
+    const headers = sessionHeadersOrThrow(session);
+    const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
 
+    const isSensex = symbol.toUpperCase() === "SENSEX" || symbol.toUpperCase() === "BSX";
+    const exch = isSensex ? "bse_cm" : "nse_cm";
+    const spotToken = isSensex ? "1" : "26000";
+
+    const url = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${spotToken}/ltp`;
+    const response = await axios.get(url, { headers, timeout: 4000 });
+
+    const item = Array.isArray(response.data) ? response.data[0] : (response.data?.data || response.data);
+    const spotLtp = parseFloat(item?.ltp || item?.lastPrice || 0);
+
+    res.json({ success: true, symbol: symbol.toUpperCase(), spotPrice: spotLtp });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 📈 Live Strangle Combination Preview
+router.post("/strangle-preview", async (req, res) => {
   try {
     const { 
       symbol = "NIFTY", 
@@ -53,26 +73,18 @@ router.post("/strangle-preview", async (req, res) => {
     } = req.body;
 
     const session = getSessionFromReq(req);
-    if (!session.sessionToken) {
-      console.error("❌ [Algo Route] Unauthorized: Missing sessionToken in cookies.");
-      return res.status(401).json({ error: "Unauthorized. Please login." });
-    }
+    if (!session.sessionToken) return res.status(401).json({ error: "Unauthorized." });
 
     const spot = parseFloat(spotPrice);
-    if (!spot || isNaN(spot)) {
-      console.error("❌ [Algo Route] Invalid spot price provided:", spotPrice);
-      return res.status(400).json({ error: "Valid spot price is required." });
-    }
+    if (!spot || isNaN(spot)) return res.status(400).json({ error: "Valid spot price required." });
 
     const cleanSymbol = symbol.toUpperCase();
     const isSensex = cleanSymbol === "SENSEX" || cleanSymbol === "BSX";
 
     const cache = req.app.get("SCRIP_CACHE");
     if (!cache || !cache.rows || !cache.rows.length) {
-      console.error("❌ [Algo Route] SCRIP_CACHE is empty or missing in Express app context.");
-      return res.status(503).json({ error: "Scrip Master Cache is loading/empty. Please wait a moment." });
+      return res.status(503).json({ error: "Scrip Master Cache is loading/empty." });
     }
-    console.log(`📊 [Algo Route] Scrip Cache loaded. Total rows available: ${cache.rows.length}`);
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -101,10 +113,7 @@ router.post("/strangle-preview", async (req, res) => {
       .filter(r => r.dateObj.getTime() >= today.getTime())
       .sort((a, b) => a.dateObj - b.dateObj);
 
-    if (!futureRows.length) {
-      console.error(`❌ [Algo Route] No future option contracts found for symbol: ${cleanSymbol}`);
-      return res.status(404).json({ error: `No option contracts found for ${cleanSymbol}.` });
-    }
+    if (!futureRows.length) return res.status(404).json({ error: `No option contracts found for ${cleanSymbol}.` });
 
     const nearestExpiry = futureRows[0].dateObj.getTime();
     const nearestContracts = futureRows.filter(r => r.dateObj.getTime() === nearestExpiry);
@@ -123,15 +132,10 @@ router.post("/strangle-preview", async (req, res) => {
     const selectedCE = callContracts[0];
     const selectedPE = putContracts[0];
 
-    if (!selectedCE || !selectedPE) {
-      console.error("❌ [Algo Route] Could not match target Call or Put strikes.");
-      return res.status(400).json({ error: "Could not locate matching contracts." });
-    }
+    if (!selectedCE || !selectedPE) return res.status(400).json({ error: "Could not locate matching contracts." });
 
     const ceToken = selectedCE.pSymbol || selectedCE.token;
     const peToken = selectedPE.pSymbol || selectedPE.token;
-
-    console.log(`🎯 [Algo Route] Selected Strikes -> CE: ${selectedCE.trdSymbol} (Token: ${ceToken}), PE: ${selectedPE.trdSymbol} (Token: ${peToken})`);
 
     const headers = sessionHeadersOrThrow(session);
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
@@ -140,41 +144,25 @@ router.post("/strangle-preview", async (req, res) => {
     const ceQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${ceToken}/ltp`;
     const peQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${peToken}/ltp`;
 
-    console.log(`📤 [Quotes Request] GET ${ceQuoteUrl}`);
-    console.log(`📤 [Quotes Request] GET ${peQuoteUrl}`);
-
     let ceLtp = 0;
     let peLtp = 0;
 
     try {
       const [ceRes, peRes] = await Promise.all([
-        axios.get(ceQuoteUrl, { headers, timeout: 5000 }).catch(err => {
-          console.warn(`⚠️ [CE Quote Error] URL failed: ${ceQuoteUrl} | Reason:`, err.response?.data || err.message);
-          return null;
-        }),
-        axios.get(peQuoteUrl, { headers, timeout: 5000 }).catch(err => {
-          console.warn(`⚠️ [PE Quote Error] URL failed: ${peQuoteUrl} | Reason:`, err.response?.data || err.message);
-          return null;
-        })
+        axios.get(ceQuoteUrl, { headers, timeout: 5000 }).catch(() => null),
+        axios.get(peQuoteUrl, { headers, timeout: 5000 }).catch(() => null)
       ]);
 
-      if (ceRes?.data) console.log("📥 [CE Quote Raw Response]:", JSON.stringify(ceRes.data));
-      if (peRes?.data) console.log("📥 [PE Quote Raw Response]:", JSON.stringify(peRes.data));
-
-      // FIXED ARRAY EXTRACTION HERE
       const ceItem = Array.isArray(ceRes?.data) ? ceRes.data[0] : (ceRes?.data?.data || ceRes?.data);
       const peItem = Array.isArray(peRes?.data) ? peRes.data[0] : (peRes?.data?.data || peRes?.data);
 
       ceLtp = parseFloat(ceItem?.ltp || ceItem?.lastPrice || 0);
       peLtp = parseFloat(peItem?.ltp || peItem?.lastPrice || 0);
     } catch (e) {
-      console.error("❌ [Quotes Fetch Exception]:", e.message);
+      console.error("❌ Quotes Exception:", e.message);
     }
 
-    console.log(`💰 [Parsed LTP] CE LTP: ₹${ceLtp} | PE LTP: ₹${peLtp}`);
     const comboPrice = (ceLtp + peLtp).toFixed(2);
-    console.log(`✨ [Combination Price] ₹${comboPrice}`);
-    console.log("──────────────────────────────────────────────────");
 
     res.json({
       success: true,
@@ -188,16 +176,12 @@ router.post("/strangle-preview", async (req, res) => {
     });
 
   } catch (err) {
-    console.error("❌ [Strangle Preview Fatal Error]:", err.message);
     res.status(500).json({ error: err.message });
   }
 });
 
-// ⚡ Execute Strangle Route (POST /api/algo/execute-strangle)
+// ⚡ Execute Strangle Route
 router.post("/execute-strangle", async (req, res) => {
-  console.log("──────────────────────────────────────────────────");
-  console.log("🚀 [Execute Strangle] Incoming Order Request:", JSON.stringify(req.body));
-
   try {
     const { 
       symbol = "NIFTY", 
@@ -283,8 +267,6 @@ router.post("/execute-strangle", async (req, res) => {
     const finalCePrice = rawCeLtp > 0 ? (rawCeLtp * bufferFactor).toFixed(2) : parseFloat(fallbackPrice).toFixed(2);
     const finalPePrice = rawPeLtp > 0 ? (rawPeLtp * bufferFactor).toFixed(2) : parseFloat(fallbackPrice).toFixed(2);
 
-    console.log(`🚀 [Place Strangle Orders] CE=${selectedCE.trdSymbol} @ ₹${finalCePrice}, PE=${selectedPE.trdSymbol} @ ₹${finalPePrice}`);
-
     const ceOrderPayload = { trading_symbol: selectedCE.trdSymbol, quantity: String(orderQty), priceType: "L", price: finalCePrice, side: "SELL", product: "NRML" };
     const peOrderPayload = { trading_symbol: selectedPE.trdSymbol, quantity: String(orderQty), priceType: "L", price: finalPePrice, side: "SELL", product: "NRML" };
 
@@ -292,9 +274,6 @@ router.post("/execute-strangle", async (req, res) => {
       placeOrder(ceOrderPayload, session),
       placeOrder(peOrderPayload, session)
     ]);
-
-    console.log("📥 [Order Responses Received Successfully]");
-    console.log("──────────────────────────────────────────────────");
 
     res.json({
       success: true,
@@ -306,7 +285,6 @@ router.post("/execute-strangle", async (req, res) => {
     });
 
   } catch (err) {
-    console.error("❌ [Execute Strangle Error]:", err.response?.data || err.message);
     res.status(500).json({ error: err.response?.data?.errMsg || err.message });
   }
 });
