@@ -6,7 +6,7 @@ const cookieParser = require("cookie-parser");
 
 const { apiConfigs } = require("./kotakConfig");
 const { loginWithTotp, placeOrder, getOrders, getPositions } = require("./kotakClient");
-const algoRoutes = require("./algoRoutes"); // 👈 IMPORT ALGO MODULE
+const algoRoutes = require("./algoRoutes");
 
 const app = express();
 
@@ -17,7 +17,7 @@ app.use(express.json());
 let SCRIP_CACHE = { updatedAt: 0, rows: [], type: null, meta: { sourceUrl: null, count: 0 } };
 const CACHE_DURATION_MS = 24 * 60 * 60 * 1000;
 
-// Share SCRIP_CACHE with sub-routers
+// Share context across app routes
 app.use((req, res, next) => {
   req.app.set("SCRIP_CACHE", SCRIP_CACHE);
   next();
@@ -149,10 +149,9 @@ function parseExpiryFromToken(tokenStr) {
   return new Date(2000 + parseInt(match[3]), months.indexOf(match[2]), parseInt(match[1]));
 }
 
-// MOUNT DEDICATED ALGO MODULE
+// MOUNT ALGO ROUTES
 app.use("/api/algo", algoRoutes);
 
-// --- BASE API ROUTES ---
 app.get("/api/auth/accounts", (req, res) => {
   try {
     const accounts = Object.keys(apiConfigs).map(key => {
