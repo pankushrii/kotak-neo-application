@@ -36,29 +36,22 @@ export const ApiClient = {
   },
 
   searchSymbols(query) {
-    return api
-      .get("/symbols", { params: { q: query } })
-      .then((r) => r.data);
+    return api.get("/symbols", { params: { q: query } }).then((r) => r.data);
   }, 
 
   getOptionChain(symbol, spotPrice) {
-    return api
-      .get("/option-chain", { params: { symbol: symbol, spotPrice: spotPrice } })
-      .then((r) => r.data);
+    return api.get("/option-chain", { params: { symbol, spotPrice } }).then((r) => r.data);
   },
 
   getPrice(pSymbol, seg = "nse_fo") {
-    return api
-      .get("/get-ltp", { 
-        params: { 
-          pSymbol: pSymbol, 
-          exchange: seg 
-        } 
-      })
-      .then((r) => r.data);
+    return api.get("/get-ltp", { params: { pSymbol, exchange: seg } }).then((r) => r.data);
   },
 
-  // ⚡ NEW ALGO API METHODS
+  // ⚡ ALGO & LIVE SPOT METHODS
+  getSpotPrice(symbol = "NIFTY") {
+    return api.get("/algo/spot-price", { params: { symbol } }).then((r) => r.data);
+  },
+
   getStranglePreview(payload) {
     return api.post("/algo/strangle-preview", payload).then((r) => r.data);
   },
