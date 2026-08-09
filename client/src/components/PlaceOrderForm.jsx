@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { ApiClient } from "../apiClient";
 
 export function PlaceOrderForm({ onOrderPlaced }) {
   const [optionIndex, setOptionIndex] = useState("NIFTY");
-  const [spotPrice, setSpotPrice] = useState(25000); 
+  const [spotPrice, setSpotPrice] = useState("");
+  const [isFetchingSpot, setIsFetchingSpot] = useState(false);
   const [lotSize, setLotSize] = useState(65);
   const [chainData, setChainData] = useState([]);
   const [activeExpiry, setActiveExpiry] = useState(null); 
@@ -13,8 +14,33 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   const [basket, setBasket] = useState([]);
   const [isExecutingBasket, setIsExecutingBasket] = useState(false);
 
-  // Fetch Option Chain Data
+  // Ref to automatically scroll to the ATM strike row
+  const atmRowRef = useRef(null);
+
+  // 1. Fetch Real-time Spot Price from API when Index changes
+  const fetchRealTimeSpot = async (indexSym) => {
+    setIsFetchingSpot(true);
+    try {
+      const res = await ApiClient.getSpotPrice(indexSym);
+      const liveSpot = res?.spotPrice || res?.data?.spotPrice || res;
+      if (liveSpot && !isNaN(parseFloat(liveSpot)) && parseFloat(liveSpot) > 0) {
+        setSpotPrice(parseFloat(liveSpot));
+      }
+    } catch (err) {
+      console.error("Failed to fetch live spot price:", err);
+    } finally {
+      setIsFetchingSpot(false);
+    }
+  };
+
+  // Trigger live spot fetch on component mount & when index changes
   useEffect(() => {
+    fetchRealTimeSpot(optionIndex);
+  }, [optionIndex]);
+
+  // 2. Fetch Option Chain Data based on current Spot Price
+  useEffect(() => {
+    if (!spotPrice) return;
     const fetchChain = async () => {
       try {
         const data = await ApiClient.getOptionChain(optionIndex, spotPrice);
@@ -35,6 +61,16 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   }, [chainData]);
 
+  // 3. Auto-scroll to the highlighted ATM row when option chain renders
+  useEffect(() => {
+    if (atmRowRef.current) {
+      atmRowRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "center"
+      });
+    }
+  }, [chainData, activeExpiry, spotPrice]);
+
   // Handle Selection from Option Chain & Fetch Live LTP
   const handleChainClick = async (contract, defaultSide = "BUY") => {
     if (!contract) return;
@@ -48,7 +84,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
     const legId = Date.now().toString() + Math.random().toString(36).substring(2, 5);
 
-    // Initial item added
     const newLeg = {
       id: legId,
       trading_symbol: contract.trdSymbol,
@@ -57,7 +92,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
       strike: contract.strike,
       type: contract.type,
       side: defaultSide,
-      lots: "1",                        // Stored as string to allow seamless editing
+      lots: "1",                        
       lotSize: lotSize,
       priceType: "MKT",
       price: contract.ltp || "", 
@@ -67,7 +102,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
     setBasket(prev => [...prev, newLeg]);
 
-    // Fetch Live Price immediately if pSymbol exists
+    // Fetch Live Price immediately
     if (contract.pSymbol) {
       try {
         const res = await ApiClient.getPrice(contract.pSymbol, contract.exchSeg || "nse_fo");
@@ -91,13 +126,10 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   };
 
-  // Update specific fields inside the Basket
   const updateBasketItem = (id, field, value) => {
     setBasket(prev => prev.map(item => {
       if (item.id === id) {
         const updated = { ...item, [field]: value };
-        
-        // Auto-fill price input with LTP when switching from MKT to LMT
         if (field === "priceType" && value === "LMT" && !updated.price && updated.ltp) {
           updated.price = updated.ltp;
         }
@@ -109,7 +141,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
   const removeFromBasket = (id) => setBasket(prev => prev.filter(item => item.id !== id));
 
-  // Execute all legs in the basket
   const executeBasket = async () => {
     if (basket.length === 0) return;
     setIsExecutingBasket(true);
@@ -171,6 +202,15 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     return Object.values(grouped).sort((a, b) => a.strike - b.strike);
   };
 
+  // Find the strike closest to the current spot price
+  const structuredChain = getStructuredChain(chainData, activeExpiry);
+  let closestAtmStrike = null;
+  if (structuredChain.length > 0 && spotPrice) {
+    closestAtmStrike = structuredChain.reduce((prev, curr) => {
+      return Math.abs(curr.strike - spotPrice) < Math.abs(prev.strike - spotPrice) ? curr : prev;
+    })?.strike;
+  }
+
   return (
     <div className="desktop-split">
       
@@ -189,9 +229,9 @@ export function PlaceOrderForm({ onOrderPlaced }) {
               <select value={optionIndex} onChange={(e) => { 
                 const sel = e.target.value; 
                 setOptionIndex(sel);
-                if (sel === "BANKNIFTY") { setSpotPrice(60000); setLotSize(30); }
-                else if (sel === "SENSEX") { setSpotPrice(75000); setLotSize(20); }
-                else { setSpotPrice(25000); setLotSize(65); }
+                if (sel === "BANKNIFTY") { setLotSize(30); }
+                else if (sel === "SENSEX") { setLotSize(20); }
+                else { setLotSize(65); }
               }}>
                 <option value="NIFTY">NIFTY</option>
                 <option value="BANKNIFTY">BANKNIFTY</option>
@@ -200,8 +240,21 @@ export function PlaceOrderForm({ onOrderPlaced }) {
             </div>
 
             <div className="form-row" style={{ flex: 1 }}>
-              <label>Spot Price</label>
-              <input type="number" value={spotPrice} onChange={(e) => setSpotPrice(Number(e.target.value))} />
+              <label style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Spot Price</span>
+                <span 
+                  onClick={() => fetchRealTimeSpot(optionIndex)} 
+                  style={{ color: '#3b82f6', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 'normal' }}
+                >
+                  {isFetchingSpot ? "↻ Syncing..." : "↻ Live Sync"}
+                </span>
+              </label>
+              <input 
+                type="number" 
+                value={spotPrice} 
+                onChange={(e) => setSpotPrice(Number(e.target.value))} 
+                placeholder={isFetchingSpot ? "Fetching Live..." : "Enter Spot"}
+              />
             </div>
           </div>
 
@@ -228,19 +281,38 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {getStructuredChain(chainData, activeExpiry).map((row) => {
+                  {structuredChain.map((row) => {
                     const isCeSelected = basket.some(b => b.trading_symbol === row.CE?.trdSymbol);
                     const isPeSelected = basket.some(b => b.trading_symbol === row.PE?.trdSymbol);
+                    const isAtm = row.strike === closestAtmStrike;
 
                     return (
-                      <tr key={row.strike} className={Math.abs(row.strike - spotPrice) < 50 ? "atm-row" : ""}>
+                      <tr 
+                        key={row.strike} 
+                        ref={isAtm ? atmRowRef : null}
+                        className={isAtm ? "atm-row" : ""}
+                        style={{
+                          background: isAtm ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
+                          transition: 'background 0.3s'
+                        }}
+                      >
                         <td 
                           className={`trade-cell ${isCeSelected ? "selected" : ""}`} 
                           onClick={() => handleChainClick(row.CE)}
                         >
                           {row.CE ? (isCeSelected ? "✓ CE Selected" : "CE") : "-"}
                         </td>
-                        <td className="strike-cell">{row.strike}</td>
+                        <td className="strike-cell" style={{ position: 'relative' }}>
+                          {row.strike}
+                          {isAtm && (
+                            <span style={{ 
+                              position: 'absolute', right: '4px', top: '50%', transform: 'translateY(-50%)', 
+                              fontSize: '0.65rem', background: '#3b82f6', color: '#fff', padding: '1px 4px', borderRadius: '3px', fontWeight: 'bold' 
+                            }}>
+                              ATM
+                            </span>
+                          )}
+                        </td>
                         <td 
                           className={`trade-cell ${isPeSelected ? "selected" : ""}`} 
                           onClick={() => handleChainClick(row.PE)}
@@ -307,20 +379,18 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                         <option value="SELL">SELL</option>
                       </select>
 
-                      {/* Lots Field - Completely editable */}
+                      {/* Lots Field */}
                       <input 
                         type="text" 
                         inputMode="numeric"
                         value={item.lots} 
                         onChange={(e) => {
                           const val = e.target.value;
-                          // Allow blank string or numbers only
                           if (val === "" || /^\d+$/.test(val)) {
                             updateBasketItem(item.id, "lots", val);
                           }
                         }}
                         onBlur={() => {
-                          // Reset to 1 if left empty when un-focused
                           if (!item.lots || Number(item.lots) < 1) {
                             updateBasketItem(item.id, "lots", "1");
                           }
@@ -339,7 +409,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                         <option value="LMT">LMT</option>
                       </select>
 
-                      {/* Dynamic Price Box: Shows live LTP as placeholder on MKT, editable on LMT */}
+                      {/* Dynamic Price Box */}
                       <input 
                         type="number" 
                         step="0.05"
