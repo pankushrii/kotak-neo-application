@@ -6,7 +6,7 @@ const { apiConfigs } = require("./kotakConfig");
 const { setSession } = require("./sessionStore");
 
 // ---------- SEBI MANDATE PROXY CONFIGURATION WITH AUTH ----------
-const PROXY_URL = process.env.PROXY_URL || "http://myproxyuser:superpowers@2047@140.245.254.194:7378";
+const PROXY_URL = process.env.PROXY_URL || "http://mykotakuser:superpowers@2047@140.245.254.194:7378";
 
 // Helper to safely parse proxy URL with Basic Auth credentials
 function createFreshProxyAgent() {
