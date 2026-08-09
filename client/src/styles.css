@@ -2,127 +2,300 @@
    CSS VARIABLES & THEME DEFINITION
    ========================================================================== */
 :root {
-  var(--bg-app): #060b14;
-  var(--bg-card): #0d1322;
-  var(--bg-input): #141c2e;
-  var(--bg-hover): #1e293b;
+  --bg-app: #060b14;
+  --bg-card: #0d1322;
+  --bg-input: #141c2e;
+  --bg-hover: #1e293b;
   
-  var(--border-subtle): rgba(255, 255, 255, 0.08);
-  var(--border-focus): rgba(59, 130, 246, 0.6);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-focus: rgba(59, 130, 246, 0.6);
   
-  var(--text-main): #f8fafc;
-  var(--text-muted): #94a3b8;
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
   
-  var(--brand-blue): #3b82f6;
-  var(--brand-blue-hover): #2563eb;
-  var(--color-buy): #10b981; 
-  var(--color-sell): #ef4444; 
+  --brand-blue: #3b82f6;
+  --brand-blue-hover: #2563eb;
+  --color-buy: #10b981; 
+  --color-sell: #ef4444; 
   
-  var(--shadow-card): 0 10px 30px -10px rgba(0, 0, 0, 0.5);
-}
-
-* { box-sizing: border-box; margin: 0; padding: 0; }
-
-body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  background-color: #060b14;
-  background-image: 
-    radial-gradient(circle at 15% 0%, rgba(59, 130, 246, 0.05) 0%, transparent 40%),
-    radial-gradient(circle at 85% 100%, rgba(16, 185, 129, 0.03) 0%, transparent 40%);
-  background-attachment: fixed;
-  color: #f8fafc;
-  -webkit-font-smoothing: antialiased;
-  min-height: 100vh;
-  overscroll-behavior-y: none; /* Prevents pull-to-refresh on mobile */
+  --shadow-card: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
 }
 
 /* ==========================================================================
-   MOBILE TOUCH & UX FIXES
+   GLOBAL RESET & BASE STYLES
    ========================================================================== */
-button, .nav-btn, .trade-cell, .account-card, .tab-btn, .suggest-item {
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--bg-app);
+  color: var(--text-main);
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}
+
+/* Prevent double-tap zoom & text highlight on interactive elements */
+button, .nav-btn, .trade-cell, .account-card, .tab-btn {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  touch-action: manipulation; /* Disables double-tap zoom */
+  touch-action: manipulation;
 }
 
-/* Fix iOS font-size zoom trigger */
-@media (max-width: 768px) {
-  input, select, textarea {
-    font-size: 16px !important; 
-  }
-  .btn-act.buy, .btn-act.sell, .btn-micro.buy, .btn-micro.sell {
-    width: 38px !important; height: 38px !important; font-size: 14px !important;
-  }
-  .btn-act.exit, .btn-micro.exit {
-    height: 38px !important; padding: 0 12px !important;
-  }
+.container {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 20px;
+  width: 100%;
 }
 
 /* ==========================================================================
-   LAYOUTS & DESKTOP SPLIT
+   DESKTOP SPLIT LAYOUT
    ========================================================================== */
-.container { max-width: 1400px; margin: 0 auto; padding: 20px; width: 100%; }
-
-.desktop-split { display: grid; gap: 20px; grid-template-columns: 1fr; }
-@media (min-width: 1024px) {
-  .desktop-split { grid-template-columns: 4fr 6fr; align-items: start; }
+.desktop-split {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: 1fr;
 }
 
-.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+@media (min-width: 1024px) {
+  .desktop-split {
+    grid-template-columns: 5fr 7fr;
+    align-items: start;
+  }
+}
 
 /* ==========================================================================
-   GLASSMORPHISM & GLOWING UI
+   APP HEADER
    ========================================================================== */
 .app-header {
-  display: flex; justify-content: space-between; align-items: center;
-  background: rgba(6, 11, 20, 0.85); backdrop-filter: blur(12px);
-  padding: 16px 32px; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  position: sticky; top: 0; z-index: 1000; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(13, 19, 34, 0.95);
+  backdrop-filter: blur(12px);
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--border-subtle);
+  position: sticky;
+  top: 0;
+  z-index: 1000;
 }
 
-.card {
-  background: #0d1322; border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 14px; padding: 20px; box-shadow: var(--shadow-card);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+.logo { display: flex; align-items: center; gap: 10px; }
+.logo h1 { font-size: 1.2rem; font-weight: 800; color: #fff; letter-spacing: 0.5px; }
+
+.header-actions { display: flex; align-items: center; gap: 12px; }
+
+.header-refresh-btn, .logout-btn {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.85rem;
 }
-.card:hover {
-  border-color: rgba(59, 130, 246, 0.3); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+
+.status-badge {
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.status-badge.online { background: rgba(16, 185, 129, 0.15); color: var(--color-buy); }
+.status-badge.offline { background: rgba(239, 68, 68, 0.15); color: var(--color-sell); }
+
+/* ==========================================================================
+   NAVIGATION TABS
+   ========================================================================== */
+.nav-tabs {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.nav-btn {
+  flex: 1;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  padding: 14px;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.2s ease;
+}
+
+.nav-btn.active {
+  background: rgba(59, 130, 246, 0.15);
+  border-color: var(--brand-blue);
+  color: var(--brand-blue);
+}
+
+/* ==========================================================================
+   CARDS & FORM FIELDS
+   ========================================================================== */
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: var(--shadow-card);
+}
+
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mode-toggle {
+  display: flex;
+  background: var(--bg-input);
+  padding: 4px;
+  border-radius: 8px;
+  gap: 4px;
+}
+
+.mode-toggle button {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.mode-toggle button.active {
+  background: var(--brand-blue);
+  color: #fff;
+}
+
+.form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+label {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-weight: 600;
 }
 
 input, select {
-  width: 100%; padding: 12px 14px; border-radius: 8px; outline: none; appearance: none;
-  background: #141c2e; border: 1px solid rgba(255, 255, 255, 0.1); color: #f8fafc;
-  transition: all 0.2s ease-in-out;
-}
-input:focus, select:focus {
-  border-color: #3b82f6; box-shadow: 0 0 12px rgba(59, 130, 246, 0.25);
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 0.95rem;
+  outline: none;
 }
 
-select {
-  background-image: url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%2394a3b8%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E");
-  background-repeat: no-repeat; background-position: right 14px top 50%; background-size: 10px auto; padding-right: 32px;
+input:focus, select:focus {
+  border-color: var(--brand-blue);
 }
 
 /* ==========================================================================
-   BUTTONS
+   OPTION CHAIN TABLE
    ========================================================================== */
-.execute-btn, .btn-row button.buy, .bg-buy {
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important;
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3); border: none; font-weight: 700; color: white;
-}
-.btn-row button.sell, .bg-sell {
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%) !important;
-  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.3); border: none; font-weight: 700; color: white;
-}
-.bg-exit {
-  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important; color: white !important;
+.option-chain-ui {
+  background: #090e1a;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
 }
 
-/* Generic Nav Tabs */
-.nav-tabs { display: flex; flex-direction: row; gap: 8px; margin-bottom: 20px; overflow-x: auto; }
-.nav-btn { flex: 1; min-width: 100px; background: #0d1322; border: 1px solid rgba(255,255,255,0.08); color: #94a3b8; padding: 14px; border-radius: 8px; font-weight: 600; cursor: pointer; transition: 0.2s; text-align: center; white-space: nowrap; }
-.nav-btn.active { background: rgba(59, 130, 246, 0.15); border-color: #3b82f6; color: #3b82f6; }
+.expiry-tabs {
+  display: flex;
+  background: var(--bg-input);
+  padding: 6px;
+  gap: 6px;
+  overflow-x: auto;
+}
 
-/* Keep rest of your original component-specific CSS below this (tables, badges, modal, option chain layout) */
-/* ... (Merge with existing table, chain, and modal CSS classes from previous version) ... */
+.tab-btn {
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+  padding: 6px 14px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.tab-btn.active {
+  background: var(--brand-blue);
+  color: #fff;
+}
+
+.chain-table-container {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.chain-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: center;
+  font-size: 0.85rem;
+}
+
+.chain-table th {
+  padding: 10px;
+  color: var(--text-muted);
+  background: var(--bg-card);
+  position: sticky;
+  top: 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.strike-cell {
+  background: var(--bg-input);
+  font-weight: bold;
+  padding: 10px;
+  color: var(--text-main);
+}
+
+.trade-cell {
+  cursor: pointer;
+  padding: 10px;
+  transition: background 0.2s;
+  color: var(--text-muted);
+}
+
+.trade-cell:hover {
+  background: var(--bg-hover);
+  color: #fff;
+}
+
+.trade-cell.selected {
+  background: var(--color-buy);
+  color: #fff;
+  font-weight: bold;
+}
+
+.atm-row .strike-cell {
+  border: 1px solid var(--brand-blue);
+  color: var(--brand-blue);
+}
