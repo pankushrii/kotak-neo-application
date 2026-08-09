@@ -2,8 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- Lock scale for native app feel & prevent double-tap zoom -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    
     <title>Kotak Neo Trading UI</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- PWA / Mobile Browser Controls -->
+    <meta name="theme-color" content="#060b14" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="NeoTrader" />
+
+    <!-- iOS Home Screen Icon (ensure this is in public folder) -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   </head>
   <body>
     <div id="root"></div>
