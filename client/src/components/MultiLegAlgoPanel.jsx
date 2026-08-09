@@ -8,9 +8,9 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
   
   // Strategy Selection
   const [strategy, setStrategy] = useState("SHORT_STRANGLE");
-  const [distance1, setDistance1] = useState("0.5"); // CE OTM% or Spread Width
-  const [distance2, setDistance2] = useState("0.5"); // PE OTM%
-  const [ratio, setRatio] = useState("1:2");         // Ratio Multiplier
+  const [distance1, setDistance1] = useState("1"); // CE OTM% or Spread Width
+  const [distance2, setDistance2] = useState("1"); // PE OTM%
+  const [ratio, setRatio] = useState("1:2");       // Ratio Multiplier
   
   const [customQty, setCustomQty] = useState("");
   const [previewData, setPreviewData] = useState(null);
@@ -28,7 +28,7 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
 
   const activeStratConfig = STRATEGIES.find(s => s.id === strategy);
 
-  // 1. Live Spot Price Fetching
+  // 1. Fetch Live Spot Price
   const fetchLiveSpot = async (sym) => {
     setIsFetchingSpot(true);
     try {
@@ -49,7 +49,7 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
     return Math.round(price / step) * step;
   };
 
-  // 2. Client-side Strategy Generator with Live Price Fetching
+  // 2. Client-side Strategy Generator with Explicit Strike Price Display
   const generatePreviewWithPrices = useCallback(async (strat, spot, sym, dist1, dist2, ratioStr) => {
     const s = parseFloat(spot);
     if (!s || isNaN(s) || s <= 0) return null;
@@ -68,7 +68,7 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
           { action: "SELL", strike: atmStrike, type: "CE", qtyMultiplier: 1 },
           { action: "SELL", strike: atmStrike, type: "PE", qtyMultiplier: 1 }
         ];
-        maxProfit = "Combined Premium";
+        maxProfit = "Combined Premium Received";
         maxLoss = "Unlimited";
         break;
       }
@@ -79,7 +79,7 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
           { action: "SELL", strike: ceStrike, type: "CE", qtyMultiplier: 1 },
           { action: "SELL", strike: peStrike, type: "PE", qtyMultiplier: 1 }
         ];
-        maxProfit = "Combined Premium";
+        maxProfit = "Combined Premium Received";
         maxLoss = "Unlimited";
         break;
       }
@@ -121,7 +121,7 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
         return null;
     }
 
-    // Fetch Option Chain to map strikes to actual pSymbol tokens
+    // Query Option Chain to resolve token pSymbols and fetch exact LTPs
     let chain = [];
     try {
       chain = await ApiClient.getOptionChain(sym, s);
@@ -131,12 +131,10 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
 
     let combinedPremium = 0;
 
-    // Resolve leg details & fetch real-time LTPs
     const resolvedLegs = await Promise.all(
       legConfigs.map(async (leg) => {
         const match = chain.find(c => Number(c.strike) === Number(leg.strike) && c.type === leg.type);
         let ltp = 0;
-        let symbolStr = match?.trdSymbol || `${sym} ${leg.type} (${leg.strike})`;
 
         if (match?.pSymbol) {
           try {
@@ -153,10 +151,10 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
 
         return {
           action: leg.action,
-          symbol: symbolStr.replace(/^[A-Z]+\d+/, ""),
-          fullSymbol: match?.trdSymbol || symbolStr,
-          pSymbol: match?.pSymbol,
+          symbol: match?.trdSymbol || `${sym} ${leg.strike} ${leg.type}`,
           strike: leg.strike,
+          type: leg.type,
+          pSymbol: match?.pSymbol,
           ltp: ltp,
           qtyMultiplier: leg.qtyMultiplier
         };
@@ -171,7 +169,7 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
     };
   }, []);
 
-  // 3. Trigger Preview Refresh
+  // 3. Trigger Refresh
   const fetchPreview = useCallback(async () => {
     if (!spotPrice || parseFloat(spotPrice) <= 0) return;
     setIsFetchingPreview(true);
@@ -189,13 +187,13 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
   useEffect(() => { fetchLiveSpot(indexSymbol); }, [indexSymbol]);
   useEffect(() => { fetchPreview(); }, [fetchPreview]);
 
-  // 4. Handle Execution
+  // 4. Execute Orders
   const handleExecute = async () => {
     if (!spotPrice || !previewData || !previewData.legs) return;
     const defaultLot = indexSymbol === "NIFTY" ? 65 : 20;
     const baseQty = customQty ? parseInt(customQty) : defaultLot;
 
-    if (!window.confirm(`Execute ${activeStratConfig.label}?\nBase Qty: ${baseQty}\nCombined Premium: ₹${previewData.combinedPremium.toFixed(2)}`)) return;
+    if (!window.confirm(`Execute ${activeStratConfig.label}?\nBase Qty: ${baseQty}\nCombo Premium: ₹${previewData.combinedPremium.toFixed(2)}`)) return;
 
     setExecuting(true);
     setStatus({ type: "info", text: `⚡ Firing ${activeStratConfig.label} Orders...` });
@@ -244,7 +242,7 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
       </div>
 
       <div className="form-grid" style={{ marginBottom: '20px' }}>
-        {/* Strategy Selector Tabs */}
+        {/* Strategy Tabs */}
         <div className="form-row" style={{ gridColumn: '1 / -1' }}>
           <label>Strategy Type</label>
           <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
@@ -285,7 +283,7 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
           <input type="number" value={spotPrice} onChange={(e) => setSpotPrice(e.target.value)} />
         </div>
 
-        {/* Dynamic Parameter Inputs Based on Selected Strategy */}
+        {/* Dynamic Parameter Inputs */}
         {activeStratConfig.reqDist1 && (
           <div className="form-row">
             <label>{strategy.includes('SPREAD') ? 'Spread Width (% OTM)' : 'CE Distance (% OTM)'}</label>
@@ -334,12 +332,16 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
                     }}>
                       {leg.action} {leg.qtyMultiplier}x
                     </span>
-                    <strong style={{ fontSize: '0.95rem' }}>{leg.symbol}</strong>
+                    
+                    {/* Explicit Ticker & Strike Price Label */}
+                    <strong style={{ fontSize: '1rem', color: '#f8fafc' }}>
+                      {indexSymbol} <span style={{ color: '#38bdf8', fontWeight: 'bold' }}>{leg.strike}</span> {leg.type}
+                    </strong>
                   </div>
 
-                  {/* Real-time LTP Price Display */}
+                  {/* Real-time Premium Display */}
                   <span style={{ fontFamily: 'monospace', fontSize: '1rem', color: leg.ltp > 0 ? '#10b981' : '#94a3b8', fontWeight: 'bold' }}>
-                    {isFetchingPreview ? "Fetching..." : leg.ltp > 0 ? `₹${leg.ltp.toFixed(2)}` : 'Market Price'}
+                    {isFetchingPreview ? "Fetching..." : leg.ltp > 0 ? `₹${leg.ltp.toFixed(2)}` : 'At Market Price'}
                   </span>
                 </div>
               );
@@ -352,7 +354,6 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
               <div>Max Loss: <strong style={{ color: '#ef4444' }}>{previewData.maxLoss}</strong></div>
             </div>
 
-            {/* Combined Total Premium Badge */}
             <div style={{ fontSize: "1.1rem", fontWeight: "bold", color: previewData.combinedPremium >= 0 ? "#10b981" : "#ef4444" }}>
               {previewData.combinedPremium !== 0 ? `Combo Premium: ₹${Math.abs(previewData.combinedPremium).toFixed(2)}` : ''}
             </div>
@@ -360,7 +361,7 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
         </div>
       ) : (
         <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', background: '#111827', borderRadius: '8px', border: '1px dashed #334155' }}>
-          {isFetchingPreview ? "Fetching option chain prices..." : "Configure strategy parameters to view execution legs."}
+          {isFetchingPreview ? "Calculating strike selections..." : "Configure strategy parameters to view execution legs."}
         </div>
       )}
 
