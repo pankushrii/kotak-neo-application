@@ -44,6 +44,29 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   }, [chainData]);
 
+  // Live LTP Fetching for selected symbol
+  useEffect(() => {
+    if (!symbol) { setLtp(null); setPrice(""); return; }
+    const fetchPrice = async () => {
+      try {
+        const selectedOpt = chainData.find(o => o.trdSymbol === symbol);
+        if (!selectedOpt || !selectedOpt.pSymbol) return;
+        setLtp("...");
+        const res = await ApiClient.getPrice(selectedOpt.pSymbol, selectedOpt.exchSeg || "nse_fo");
+        const latestPrice = res?.success?.[0]?.ltp || res?.data?.[0]?.ltp || res?.[0]?.ltp;
+        if (latestPrice) {
+          setLtp(latestPrice);
+          setPrice(latestPrice);
+        } else {
+          setLtp("N/A");
+        }
+      } catch (err) {
+        setLtp("Error");
+      }
+    };
+    fetchPrice();
+  }, [symbol, chainData]);
+
   const getStructuredChain = (data, selectedExpiry) => {
     if (!selectedExpiry) return [];
     const filteredByDate = data.filter(opt => new Date(opt.dateObj).getTime() === selectedExpiry);
@@ -195,7 +218,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
           {/* Quantity & Side Settings */}
           <div style={{ display: 'flex', gap: '12px' }}>
             <div className="form-row" style={{ flex: 1 }}>
-              <label>Lots</label>
+              <label>Lots (Size: {lotSize})</label>
               <input type="number" value={lots} onChange={(e) => setLots(e.target.value)} min="1" />
             </div>
             <div className="form-row" style={{ flex: 1 }}>
@@ -204,6 +227,30 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                 <option value="BUY">BUY</option>
                 <option value="SELL">SELL</option>
               </select>
+            </div>
+          </div>
+
+          {/* NEW: Price Type & Limit Price Row */}
+          <div style={{ display: 'flex', gap: '12px' }}>
+            <div className="form-row" style={{ flex: 1 }}>
+              <label>Price Type</label>
+              <select value={priceType} onChange={(e) => setPriceType(e.target.value)}>
+                <option value="MKT">Market (At LTP)</option>
+                <option value="LMT">Limit Order</option>
+              </select>
+            </div>
+
+            <div className="form-row" style={{ flex: 1 }}>
+              <label>Price {ltp && <span style={{ color: '#10b981', fontWeight: 'bold' }}>(LTP: ₹{ltp})</span>}</label>
+              <input 
+                type="number" 
+                step="0.05" 
+                value={price} 
+                onChange={(e) => setPrice(e.target.value)} 
+                disabled={priceType === "MKT"} 
+                placeholder={priceType === "MKT" ? "Market Price" : "Enter Limit Price"}
+                style={{ opacity: priceType === "MKT" ? 0.6 : 1 }}
+              />
             </div>
           </div>
 
@@ -221,7 +268,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
               marginTop: '10px'
             }}
           >
-            + Add {symbol ? symbol.replace(/^[A-Z]+\d+/, "") : "Contract"} to Basket
+            + Add {symbol ? symbol.replace(/^[A-Z]+\d+/, "") : "Contract"} to Basket ({Number(lots) * Number(lotSize)} Qty)
           </button>
         </div>
       </div>
@@ -245,7 +292,9 @@ export function PlaceOrderForm({ onOrderPlaced }) {
               <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '12px', borderBottom: '1px solid rgba(255,255,255,0.05)', alignItems: 'center' }}>
                 <div>
                   <strong>{item.trading_symbol.replace(/^[A-Z]+\d+/, "")}</strong>
-                  <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Qty: {item.quantity} ({item.lots}x)</div>
+                  <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+                    Qty: {item.quantity} ({item.lots}x) | {item.priceType === 'MKT' ? 'MKT' : `₹${item.price}`}
+                  </div>
                 </div>
                 <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
                   <span style={{ color: item.side === 'BUY' ? '#10b981' : '#ef4444', fontWeight: 'bold' }}>{item.side}</span>
