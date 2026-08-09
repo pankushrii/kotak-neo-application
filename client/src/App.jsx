@@ -3,7 +3,7 @@ import { LoginPanel } from "./components/LoginPanel";
 import { PlaceOrderForm } from "./components/PlaceOrderForm";
 import { PositionsTable } from "./components/PositionsTable";
 import { OrdersTable } from "./components/OrdersTable";
-import { StrangleAlgoPanel } from "./components/MultiLegAlgoPanel"; // 👈 IMPORT ALGO PANEL
+import { MultiLegAlgoPanel } from "./components/MultiLegAlgoPanel"; // 👈 IMPORT ALGO PANEL
 import { ApiClient } from "./apiClient";
 import "./styles.css";
 
