@@ -1,13 +1,14 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { ApiClient } from "../apiClient";
 
 export function StrangleAlgoPanel({ onOrderExecuted }) {
   const [indexSymbol, setIndexSymbol] = useState("NIFTY");
-  const [spotPrice, setSpotPrice] = useState(indexSymbol === "NIFTY" ? "24500" : "80000");
+  const [spotPrice, setSpotPrice] = useState("24500");
+  const [ceDistance, setCeDistance] = useState("3.5");
+  const [peDistance, setPeDistance] = useState("3.5");
   const [customQty, setCustomQty] = useState("");
-  const [orderType, setOrderType] = useState("MKT"); // "MKT" or "L"
-  const [limitBuffer, setLimitBuffer] = useState("1.0"); // 1% buffer for limit execution
-  const [loading, setLoading] = useState(false);
+  const [previewData, setPreviewData] = useState(null);
+  const [executing, setExecuting] = useState(false);
   const [status, setStatus] = useState(null);
 
   const handleIndexChange = (newSymbol) => {
@@ -16,38 +17,58 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
     setCustomQty("");
   };
 
+  // Real-time tick polling loop
+  useEffect(() => {
+    let interval;
+    if (spotPrice && parseFloat(spotPrice) > 0) {
+      const fetchPreview = async () => {
+        try {
+          const res = await ApiClient.getStranglePreview({
+            symbol: indexSymbol,
+            spotPrice: parseFloat(spotPrice),
+            ceOtmPercent: parseFloat(ceDistance || 0),
+            peOtmPercent: parseFloat(peDistance || 0)
+          });
+          setPreviewData(res.data);
+        } catch (err) {
+          // Keep loop smooth on temporary Network glitches
+        }
+      };
+
+      fetchPreview();
+      interval = setInterval(fetchPreview, 1000); // 1-second live pricing tick
+    }
+    return () => clearInterval(interval);
+  }, [indexSymbol, spotPrice, ceDistance, peDistance]);
+
   const handleExecute = async () => {
     if (!spotPrice || parseFloat(spotPrice) <= 0) {
       alert("Please enter a valid spot price.");
       return;
     }
 
-    const defaultQty = indexSymbol === "NIFTY" ? 65 : 20;
-    const finalQty = customQty ? parseInt(customQty) : defaultQty;
+    const defaultLot = indexSymbol === "NIFTY" ? 65 : 20;
+    const finalQty = customQty ? parseInt(customQty) : defaultLot;
 
-    const confirmMsg = `Execute 9:15 AM 0.1 Delta Strangle?\n\nIndex: ${indexSymbol}\nSpot Price: ₹${spotPrice}\nQuantity: ${finalQty} units (${finalQty / defaultQty} Lot)\nOrder Type: ${orderType === "MKT" ? "MARKET" : `LIMIT (${limitBuffer}% Buffer)`}\nSide: SELL CE + SELL PE`;
+    const confirmMsg = `Execute 9:15 AM Strangle Algo?\n\nIndex: ${indexSymbol}\nSpot: ₹${spotPrice}\nCE Distance: ${ceDistance}% OTM\nPE Distance: ${peDistance}% OTM\nQuantity: ${finalQty}\nCombination Premium: ₹${previewData?.comboPrice || '0.00'}`;
 
     if (!window.confirm(confirmMsg)) return;
 
-    setLoading(true);
-    setStatus({ type: "info", text: `⚡ Finding 0.1 Delta strikes & placing ${orderType} SELL orders...` });
+    setExecuting(true);
+    setStatus({ type: "info", text: "⚡ Placing Strangle Limit Orders..." });
 
     try {
-      const res = await ApiClient.executeStrangle01({
+      const res = await ApiClient.executeStrangle({
         symbol: indexSymbol,
         spotPrice: parseFloat(spotPrice),
-        customQuantity: finalQty,
-        orderType: orderType,
-        limitBufferPercent: parseFloat(limitBuffer || 0)
+        ceOtmPercent: parseFloat(ceDistance),
+        peOtmPercent: parseFloat(peDistance),
+        customQuantity: finalQty
       });
-
-      const priceTypeTag = res.details.orderType === "L" ? "LIMIT" : "MARKET";
-      const cePriceInfo = res.details.CE.limitPrice !== "0" ? ` @ ₹${res.details.CE.limitPrice}` : "";
-      const pePriceInfo = res.details.PE.limitPrice !== "0" ? ` @ ₹${res.details.PE.limitPrice}` : "";
 
       setStatus({
         type: "success",
-        text: `✅ ${res.message}\n• CE: ${res.details.CE.symbol}${cePriceInfo} [${priceTypeTag}]\n• PE: ${res.details.PE.symbol}${pePriceInfo} [${priceTypeTag}]`
+        text: `✅ ${res.message}\n• CE: ${res.details.CE.symbol} @ ₹${res.details.CE.limitPrice}\n• PE: ${res.details.PE.symbol} @ ₹${res.details.PE.limitPrice}`
       });
 
       if (onOrderExecuted) onOrderExecuted();
@@ -58,15 +79,15 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
         text: `❌ Execution Failed: ${err.response?.data?.error || err.message}`
       });
     } finally {
-      setLoading(false);
+      setExecuting(false);
     }
   };
 
   return (
     <div className="card" style={{ marginBottom: "20px", border: "1px solid #3b82f6" }}>
       <div className="card-head">
-        <h2>⚡ 9:15 AM Automated 0.1 Delta Strangle</h2>
-        <span style={{ fontSize: "12px", color: "#94a3b8" }}>Sell OTM CE + Sell OTM PE</span>
+        <h2>⚡ 9:15 AM Live Algo Monitor</h2>
+        <span className="status-badge online">● LIVE PRICING STREAM</span>
       </div>
 
       <div className="form-grid">
@@ -91,30 +112,9 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           </div>
         </div>
 
-        {/* Order Type Toggle (Market vs Limit) */}
+        {/* Spot Price */}
         <div className="form-row">
-          <label>Order Type</label>
-          <div className="mode-toggle">
-            <button
-              className={orderType === "MKT" ? "active" : ""}
-              onClick={() => setOrderType("MKT")}
-              type="button"
-            >
-              Market (MKT)
-            </button>
-            <button
-              className={orderType === "L" ? "active" : ""}
-              onClick={() => setOrderType("L")}
-              type="button"
-            >
-              Limit (LMT)
-            </button>
-          </div>
-        </div>
-
-        {/* Spot Price Input */}
-        <div className="form-row">
-          <label>{indexSymbol} Spot Price (LTP)</label>
+          <label>{indexSymbol} Spot Price</label>
           <input
             type="number"
             value={spotPrice}
@@ -123,9 +123,31 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           />
         </div>
 
-        {/* Quantity Input */}
+        {/* CE Distance % */}
         <div className="form-row">
-          <label>Quantity (Default: {indexSymbol === "NIFTY" ? "65" : "20"} / lot)</label>
+          <label>CE Distance (% OTM)</label>
+          <input
+            type="number"
+            step="0.5"
+            value={ceDistance}
+            onChange={(e) => setCeDistance(e.target.value)}
+          />
+        </div>
+
+        {/* PE Distance % */}
+        <div className="form-row">
+          <label>PE Distance (% OTM)</label>
+          <input
+            type="number"
+            step="0.5"
+            value={peDistance}
+            onChange={(e) => setPeDistance(e.target.value)}
+          />
+        </div>
+
+        {/* Quantity */}
+        <div className="form-row">
+          <label>Quantity (Default: {indexSymbol === "NIFTY" ? "65" : "20"})</label>
           <input
             type="number"
             value={customQty}
@@ -133,52 +155,44 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
             placeholder={`Default: ${indexSymbol === "NIFTY" ? "65" : "20"}`}
           />
         </div>
-
-        {/* Limit Buffer % Input (Only visible when Limit is selected) */}
-        {orderType === "L" && (
-          <div className="form-row">
-            <label>Limit Slippage Buffer (% below LTP)</label>
-            <input
-              type="number"
-              step="0.1"
-              value={limitBuffer}
-              onChange={(e) => setLimitBuffer(e.target.value)}
-              placeholder="e.g. 1.0"
-            />
-          </div>
-        )}
-
-        {/* Execute Button */}
-        <div className="form-row" style={{ justifyContent: "flex-end" }}>
-          <label>&nbsp;</label>
-          <button
-            type="button"
-            onClick={handleExecute}
-            disabled={loading}
-            style={{
-              background: "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
-              color: "white",
-              padding: "12px 16px",
-              borderRadius: "8px",
-              border: "none",
-              fontWeight: "700",
-              cursor: loading ? "not-allowed" : "pointer",
-              boxShadow: "0 4px 12px rgba(239, 68, 68, 0.3)"
-            }}
-          >
-            {loading 
-              ? "⚡ Placing Orders..." 
-              : `⚡ Sell 0.1 Delta ${indexSymbol} (${orderType === "MKT" ? "Market" : "Limit"})`}
-          </button>
-        </div>
       </div>
 
-      {/* Execution Feedback Banner */}
+      {/* COMBINATION TICKER BOX */}
+      {previewData && (
+        <div style={{ background: "#111827", padding: "16px", borderRadius: "8px", margin: "16px 0", border: "1px solid #1e293b" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", fontSize: "0.9rem" }}>
+            <span>CE: <strong>{previewData.CE.symbol}</strong> (Strike {previewData.CE.strike}) — <span style={{ color: "#10b981", fontWeight: "bold" }}>₹{previewData.CE.ltp || "0.00"}</span></span>
+            <span>PE: <strong>{previewData.PE.symbol}</strong> (Strike {previewData.PE.strike}) — <span style={{ color: "#10b981", fontWeight: "bold" }}>₹{previewData.PE.ltp || "0.00"}</span></span>
+          </div>
+          <div style={{ fontSize: "1.3rem", fontWeight: "bold", textAlign: "center", color: "#10b981", borderTop: "1px dashed #334155", paddingTop: "8px" }}>
+            Combination Trading Price: ₹{previewData.comboPrice}
+          </div>
+        </div>
+      )}
+
+      {/* EXECUTE BUTTON */}
+      <button
+        type="button"
+        onClick={handleExecute}
+        disabled={executing || !previewData}
+        style={{
+          width: "100%",
+          padding: "14px",
+          background: "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
+          color: "white",
+          fontWeight: "700",
+          fontSize: "1rem",
+          borderRadius: "8px",
+          border: "none",
+          cursor: executing ? "not-allowed" : "pointer",
+          boxShadow: "0 4px 12px rgba(239, 68, 68, 0.3)"
+        }}
+      >
+        {executing ? "⚡ Placing Orders..." : `⚡ Sell Strangle @ Combined ₹${previewData?.comboPrice || "0.00"}`}
+      </button>
+
       {status && (
-        <div 
-          className={`message ${status.type === "success" ? "success" : status.type === "error" ? "error" : ""}`} 
-          style={{ marginTop: "16px", whiteSpace: "pre-line" }}
-        >
+        <div className={`message ${status.type === "success" ? "success" : status.type === "error" ? "error" : ""}`} style={{ marginTop: "16px", whiteSpace: "pre-line" }}>
           {status.text}
         </div>
       )}
