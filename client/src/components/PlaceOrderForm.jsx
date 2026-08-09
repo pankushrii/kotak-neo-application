@@ -13,11 +13,11 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   // Multi-select Basket State
   const [basket, setBasket] = useState([]);
   const [isExecutingBasket, setIsExecutingBasket] = useState(false);
+  const [showMobileBasket, setShowMobileBasket] = useState(false);
 
-  // Ref to automatically scroll to the ATM strike row
   const atmRowRef = useRef(null);
 
-  // 1. Fetch Real-time Spot Price from API when Index changes
+  // Fetch Real-time Spot
   const fetchRealTimeSpot = async (indexSym) => {
     setIsFetchingSpot(true);
     try {
@@ -33,12 +33,9 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   };
 
-  // Trigger live spot fetch on component mount & when index changes
-  useEffect(() => {
-    fetchRealTimeSpot(optionIndex);
-  }, [optionIndex]);
+  useEffect(() => { fetchRealTimeSpot(optionIndex); }, [optionIndex]);
 
-  // 2. Fetch Option Chain Data based on current Spot Price
+  // Fetch Option Chain
   useEffect(() => {
     if (!spotPrice) return;
     const fetchChain = async () => {
@@ -61,21 +58,16 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   }, [chainData]);
 
-  // 3. Auto-scroll to the highlighted ATM row when option chain renders
+  // Auto-scroll to ATM Strike
   useEffect(() => {
     if (atmRowRef.current) {
-      atmRowRef.current.scrollIntoView({
-        behavior: "smooth",
-        block: "center"
-      });
+      atmRowRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [chainData, activeExpiry, spotPrice]);
 
-  // Handle Selection from Option Chain & Fetch Live LTP
   const handleChainClick = async (contract, defaultSide = "BUY") => {
     if (!contract) return;
 
-    // Toggle off if clicked again
     const exists = basket.some(item => item.trading_symbol === contract.trdSymbol);
     if (exists) {
       setBasket(prev => prev.filter(item => item.trading_symbol !== contract.trdSymbol));
@@ -102,27 +94,14 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
     setBasket(prev => [...prev, newLeg]);
 
-    // Fetch Live Price immediately
     if (contract.pSymbol) {
       try {
         const res = await ApiClient.getPrice(contract.pSymbol, contract.exchSeg || "nse_fo");
         const fetchedLtp = res?.success?.[0]?.ltp || res?.data?.[0]?.ltp || res?.[0]?.ltp;
-        
         if (fetchedLtp) {
-          setBasket(prev => prev.map(item => {
-            if (item.id === legId) {
-              return { 
-                ...item, 
-                ltp: fetchedLtp, 
-                price: item.price || fetchedLtp
-              };
-            }
-            return item;
-          }));
+          setBasket(prev => prev.map(item => item.id === legId ? { ...item, ltp: fetchedLtp, price: item.price || fetchedLtp } : item));
         }
-      } catch (err) {
-        console.error("LTP fetch error:", err);
-      }
+      } catch (err) { console.error("LTP fetch error:", err); }
     }
   };
 
@@ -202,7 +181,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     return Object.values(grouped).sort((a, b) => a.strike - b.strike);
   };
 
-  // Find the strike closest to the current spot price
   const structuredChain = getStructuredChain(chainData, activeExpiry);
   let closestAtmStrike = null;
   if (structuredChain.length > 0 && spotPrice) {
@@ -218,12 +196,12 @@ export function PlaceOrderForm({ onOrderPlaced }) {
       <div className="card">
         <div className="card-head">
           <h2>Option Chain</h2>
-          <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Click CE / PE to add to basket</span>
+          <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Tap CE / PE to select</span>
         </div>
 
         <div className="form-grid">
           {/* Index & Spot Price Controls */}
-          <div style={{ display: 'flex', gap: '12px' }}>
+          <div style={{ display: 'flex', gap: '8px' }}>
             <div className="form-row" style={{ flex: 1 }}>
               <label>Index</label>
               <select value={optionIndex} onChange={(e) => { 
@@ -242,18 +220,15 @@ export function PlaceOrderForm({ onOrderPlaced }) {
             <div className="form-row" style={{ flex: 1 }}>
               <label style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span>Spot Price</span>
-                <span 
-                  onClick={() => fetchRealTimeSpot(optionIndex)} 
-                  style={{ color: '#3b82f6', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 'normal' }}
-                >
-                  {isFetchingSpot ? "↻ Syncing..." : "↻ Live Sync"}
+                <span onClick={() => fetchRealTimeSpot(optionIndex)} style={{ color: '#3b82f6', cursor: 'pointer', fontSize: '0.7rem' }}>
+                  {isFetchingSpot ? "↻ Sync..." : "↻ Sync"}
                 </span>
               </label>
               <input 
                 type="number" 
                 value={spotPrice} 
                 onChange={(e) => setSpotPrice(Number(e.target.value))} 
-                placeholder={isFetchingSpot ? "Fetching Live..." : "Enter Spot"}
+                placeholder={isFetchingSpot ? "Syncing..." : "Spot"}
               />
             </div>
           </div>
@@ -290,34 +265,23 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                       <tr 
                         key={row.strike} 
                         ref={isAtm ? atmRowRef : null}
-                        className={isAtm ? "atm-row" : ""}
-                        style={{
-                          background: isAtm ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
-                          transition: 'background 0.3s'
-                        }}
+                        style={{ background: isAtm ? 'rgba(59, 130, 246, 0.15)' : 'transparent' }}
                       >
                         <td 
                           className={`trade-cell ${isCeSelected ? "selected" : ""}`} 
                           onClick={() => handleChainClick(row.CE)}
                         >
-                          {row.CE ? (isCeSelected ? "✓ CE Selected" : "CE") : "-"}
+                          {row.CE ? (isCeSelected ? "✓ CE" : "CE") : "-"}
                         </td>
-                        <td className="strike-cell" style={{ position: 'relative' }}>
+                        <td className="strike-cell">
                           {row.strike}
-                          {isAtm && (
-                            <span style={{ 
-                              position: 'absolute', right: '4px', top: '50%', transform: 'translateY(-50%)', 
-                              fontSize: '0.65rem', background: '#3b82f6', color: '#fff', padding: '1px 4px', borderRadius: '3px', fontWeight: 'bold' 
-                            }}>
-                              ATM
-                            </span>
-                          )}
+                          {isAtm && <span style={{ fontSize: '0.6rem', color: '#3b82f6', display: 'block' }}>ATM</span>}
                         </td>
                         <td 
                           className={`trade-cell ${isPeSelected ? "selected" : ""}`} 
                           onClick={() => handleChainClick(row.PE)}
                         >
-                          {row.PE ? (isPeSelected ? "✓ PE Selected" : "PE") : "-"}
+                          {row.PE ? (isPeSelected ? "✓ PE" : "PE") : "-"}
                         </td>
                       </tr>
                     );
@@ -330,7 +294,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
       </div>
 
       {/* RIGHT COLUMN: MULTI-LEG EDITABLE BASKET */}
-      <div className="card">
+      <div className={`card ${showMobileBasket ? 'mobile-basket-open' : ''}`}>
         <div className="card-head">
           <h2>Basket ({basket.length})</h2>
           {basket.length > 0 && (
@@ -339,12 +303,12 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         </div>
 
         {basket.length === 0 ? (
-          <div style={{ padding: '60px 20px', textAlign: 'center', color: '#94a3b8' }}>
-            Click on any CE or PE strikes from the chain to add them to your multi-leg basket.
+          <div style={{ padding: '30px 10px', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
+            Tap any CE or PE strikes from the chain to add them to your basket.
           </div>
         ) : (
           <div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '420px', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '350px', overflowY: 'auto' }}>
               {basket.map((item) => {
                 const currentLots = Number(item.lots) || 1;
 
@@ -353,63 +317,52 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                     key={item.id} 
                     style={{ 
                       background: '#141c2e', 
-                      padding: '12px', 
-                      borderRadius: '8px', 
+                      padding: '10px', 
+                      borderRadius: '6px', 
                       border: '1px solid rgba(255,255,255,0.08)',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '10px'
+                      gap: '8px'
                     }}
                   >
-                    {/* Top Row: Symbol & Delete Button */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: '0.95rem' }}>{item.trading_symbol.replace(/^[A-Z]+\d+/, "")}</strong>
+                      <strong style={{ fontSize: '0.85rem' }}>{item.trading_symbol.replace(/^[A-Z]+\d+/, "")}</strong>
                       <button onClick={() => removeFromBasket(item.id)} style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: '1rem' }}>✕</button>
                     </div>
 
-                    {/* Config Row: Action Side | Lots | Price Type | Price Field */}
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                      {/* Side Toggle */}
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
                       <select 
                         value={item.side} 
                         onChange={(e) => updateBasketItem(item.id, "side", e.target.value)}
-                        style={{ flex: 1, padding: '6px', fontSize: '0.85rem', fontWeight: 'bold', color: item.side === 'BUY' ? '#10b981' : '#ef4444' }}
+                        style={{ flex: 1, padding: '4px', fontSize: '0.8rem', fontWeight: 'bold', color: item.side === 'BUY' ? '#10b981' : '#ef4444' }}
                       >
                         <option value="BUY">BUY</option>
                         <option value="SELL">SELL</option>
                       </select>
 
-                      {/* Lots Field */}
                       <input 
                         type="text" 
                         inputMode="numeric"
                         value={item.lots} 
                         onChange={(e) => {
                           const val = e.target.value;
-                          if (val === "" || /^\d+$/.test(val)) {
-                            updateBasketItem(item.id, "lots", val);
-                          }
+                          if (val === "" || /^\d+$/.test(val)) updateBasketItem(item.id, "lots", val);
                         }}
                         onBlur={() => {
-                          if (!item.lots || Number(item.lots) < 1) {
-                            updateBasketItem(item.id, "lots", "1");
-                          }
+                          if (!item.lots || Number(item.lots) < 1) updateBasketItem(item.id, "lots", "1");
                         }}
-                        style={{ width: '65px', padding: '6px', fontSize: '0.85rem', textAlign: 'center' }}
-                        title="Lots"
+                        style={{ width: '55px', padding: '4px', fontSize: '0.8rem', textAlign: 'center' }}
                       />
 
-                      {/* Price Type (MKT / LMT) */}
                       <select 
                         value={item.priceType} 
                         onChange={(e) => updateBasketItem(item.id, "priceType", e.target.value)}
-                        style={{ flex: 1, padding: '6px', fontSize: '0.85rem' }}
+                        style={{ flex: 1, padding: '4px', fontSize: '0.8rem' }}
                       >
                         <option value="MKT">MKT</option>
                         <option value="LMT">LMT</option>
                       </select>
 
-                      {/* Dynamic Price Box */}
                       <input 
                         type="number" 
                         step="0.05"
@@ -417,36 +370,32 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                         value={item.priceType === "MKT" ? "" : item.price} 
                         placeholder={item.ltp ? `${item.ltp}` : "Price"}
                         onChange={(e) => updateBasketItem(item.id, "price", e.target.value)}
-                        style={{ flex: 1.2, padding: '6px', fontSize: '0.85rem', opacity: item.priceType === "MKT" ? 0.6 : 1 }}
+                        style={{ flex: 1.2, padding: '4px', fontSize: '0.8rem', opacity: item.priceType === "MKT" ? 0.6 : 1 }}
                       />
                     </div>
 
-                    <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
+                    <div style={{ fontSize: '0.7rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
                       <span>Total Qty: <strong style={{ color: '#f8fafc' }}>{currentLots * item.lotSize}</strong></span>
-                      {item.status !== "PENDING" && (
-                        <span style={{ color: item.status === "SUCCESS" ? "#10b981" : "#ef4444" }}>{item.msg}</span>
-                      )}
+                      {item.status !== "PENDING" && <span style={{ color: item.status === "SUCCESS" ? "#10b981" : "#ef4444" }}>{item.msg}</span>}
                     </div>
                   </div>
                 );
               })}
             </div>
 
-            {/* Execute Button */}
             <button 
               onClick={executeBasket} 
               disabled={isExecutingBasket}
               style={{
                 width: '100%',
-                padding: '16px',
+                padding: '14px',
                 background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
                 color: '#fff',
                 border: 'none',
-                borderRadius: '8px',
+                borderRadius: '6px',
                 fontWeight: 'bold',
                 cursor: 'pointer',
-                marginTop: '16px',
-                boxShadow: '0 4px 14px rgba(16, 185, 129, 0.3)'
+                marginTop: '12px'
               }}
             >
               {isExecutingBasket ? "Executing..." : `EXECUTE ALL (${basket.length} LEGS)`}
@@ -454,6 +403,14 @@ export function PlaceOrderForm({ onOrderPlaced }) {
           </div>
         )}
       </div>
+
+      {/* MOBILE STICKY BOTTOM BAR FOR FAST ACCESS */}
+      {basket.length > 0 && (
+        <div className="mobile-basket-bar" onClick={executeBasket}>
+          <span>⚡ {basket.length} LEGS READY</span>
+          <span>EXECUTE NOW →</span>
+        </div>
+      )}
 
     </div>
   );
