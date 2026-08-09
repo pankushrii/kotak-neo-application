@@ -7,10 +7,10 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
   const [isFetchingSpot, setIsFetchingSpot] = useState(false);
   
   // Strategy Selection
-  const [strategy, setStrategy] = useState("SHORT_STRANGLE");
-  const [distance1, setDistance1] = useState("0.5"); // CE OTM%
+  const [strategy, setStrategy] = useState("SHORT_STRADDLE");
+  const [distance1, setDistance1] = useState("0.5"); // CE OTM% or Spread Width
   const [distance2, setDistance2] = useState("0.5"); // PE OTM%
-  const [ratio, setRatio] = useState("1:2");
+  const [ratio, setRatio] = useState("1:2");         // Ratio Multiplier
   
   const [customQty, setCustomQty] = useState("");
   const [previewData, setPreviewData] = useState(null);
@@ -28,12 +28,15 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
 
   const activeStratConfig = STRATEGIES.find(s => s.id === strategy);
 
+  // 1. Live Spot Price Fetching
   const fetchLiveSpot = async (sym) => {
     setIsFetchingSpot(true);
     try {
       const res = await ApiClient.getSpotPrice(sym);
-      const val = res?.spotPrice || res?.data?.spotPrice;
-      if (val && !isNaN(parseFloat(val))) setSpotPrice(String(val));
+      const val = res?.spotPrice || res?.data?.spotPrice || res;
+      if (val && !isNaN(parseFloat(val)) && parseFloat(val) > 0) {
+        setSpotPrice(String(val));
+      }
     } catch (err) {
       console.error("Spot Price Error:", err.message);
     } finally {
@@ -41,37 +44,99 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
     }
   };
 
+  // Helper to round strike to standard index step sizes (NIFTY: 50, BANKNIFTY: 100, SENSEX: 100)
+  const roundStrike = (price, symbol) => {
+    const step = symbol === "BANKNIFTY" || symbol === "SENSEX" ? 100 : 50;
+    return Math.round(price / step) * step;
+  };
+
+  // 2. Client-side Strategy Leg Calculation Generator
+  const calculateStrategyLegs = useCallback((strat, spot, sym, dist1, dist2, ratioStr) => {
+    const s = parseFloat(spot);
+    if (!s || isNaN(s) || s <= 0) return null;
+
+    const atmStrike = roundStrike(s, sym);
+    const d1 = parseFloat(dist1) || 0.5;
+    const d2 = parseFloat(dist2) || 0.5;
+
+    let legs = [];
+    let maxProfit = "Variable Premium";
+    let maxLoss = "Defined / Risk Managed";
+
+    switch (strat) {
+      case "SHORT_STRADDLE": {
+        legs = [
+          { action: "SELL", symbol: `${sym} ATM CE (${atmStrike})`, strike: atmStrike, ltp: 0, qtyMultiplier: 1 },
+          { action: "SELL", symbol: `${sym} ATM PE (${atmStrike})`, strike: atmStrike, ltp: 0, qtyMultiplier: 1 }
+        ];
+        maxProfit = "Combined Premium Received";
+        maxLoss = "Unlimited";
+        break;
+      }
+
+      case "SHORT_STRANGLE": {
+        const ceStrike = roundStrike(s * (1 + d1 / 100), sym);
+        const peStrike = roundStrike(s * (1 - d2 / 100), sym);
+        legs = [
+          { action: "SELL", symbol: `${sym} OTM CE (${ceStrike})`, strike: ceStrike, ltp: 0, qtyMultiplier: 1 },
+          { action: "SELL", symbol: `${sym} OTM PE (${peStrike})`, strike: peStrike, ltp: 0, qtyMultiplier: 1 }
+        ];
+        maxProfit = "Combined Premium Received";
+        maxLoss = "Unlimited";
+        break;
+      }
+
+      case "BULL_CALL": {
+        const buyStrike = atmStrike;
+        const sellStrike = roundStrike(s * (1 + d1 / 100), sym);
+        legs = [
+          { action: "BUY", symbol: `${sym} ATM CE (${buyStrike})`, strike: buyStrike, ltp: 0, qtyMultiplier: 1 },
+          { action: "SELL", symbol: `${sym} OTM CE (${sellStrike})`, strike: sellStrike, ltp: 0, qtyMultiplier: 1 }
+        ];
+        maxProfit = `Spread Width (${sellStrike - buyStrike}) - Net Debit`;
+        maxLoss = "Net Debit Paid";
+        break;
+      }
+
+      case "BEAR_PUT": {
+        const buyStrike = atmStrike;
+        const sellStrike = roundStrike(s * (1 - d1 / 100), sym);
+        legs = [
+          { action: "BUY", symbol: `${sym} ATM PE (${buyStrike})`, strike: buyStrike, ltp: 0, qtyMultiplier: 1 },
+          { action: "SELL", symbol: `${sym} OTM PE (${sellStrike})`, strike: sellStrike, ltp: 0, qtyMultiplier: 1 }
+        ];
+        maxProfit = `Spread Width (${buyStrike - sellStrike}) - Net Debit`;
+        maxLoss = "Net Debit Paid";
+        break;
+      }
+
+      case "CALL_RATIO": {
+        const buyStrike = atmStrike;
+        const sellStrike = roundStrike(s * (1 + d1 / 100), sym);
+        const sellRatio = parseInt(ratioStr.split(":")[1]) || 2;
+        legs = [
+          { action: "BUY", symbol: `${sym} ATM CE (${buyStrike})`, strike: buyStrike, ltp: 0, qtyMultiplier: 1 },
+          { action: "SELL", symbol: `${sym} OTM CE (${sellStrike})`, strike: sellStrike, ltp: 0, qtyMultiplier: sellRatio }
+        ];
+        maxProfit = `Spread Width + Net Credit`;
+        maxLoss = "Uncapped above upper breakeven";
+        break;
+      }
+
+      default:
+        return null;
+    }
+
+    return { legs, maxProfit, maxLoss };
+  }, []);
+
+  // 3. Fetch Preview / Update Legs dynamically
   const fetchPreview = useCallback(async () => {
     if (!spotPrice || parseFloat(spotPrice) <= 0) return;
     setIsFetchingPreview(true);
-    
-    try {
-      // 1. Try legacy strangle preview API endpoint first if strategy is SHORT_STRANGLE
-      if (strategy === "SHORT_STRANGLE") {
-        const res = await ApiClient.getStranglePreview({
-          symbol: indexSymbol,
-          spotPrice: parseFloat(spotPrice),
-          ceOtmPercent: parseFloat(distance1 || 0),
-          peOtmPercent: parseFloat(distance2 || 0)
-        });
-        
-        const data = res?.data || res;
-        if (data && data.CE && data.PE) {
-          setPreviewData({
-            netPremium: parseFloat(data.comboPrice || 0),
-            maxProfit: `₹${data.comboPrice}`,
-            maxLoss: "Unlimited",
-            legs: [
-              { action: "SELL", symbol: data.CE.symbol, strike: data.CE.strike, ltp: parseFloat(data.CE.ltp || 0), qtyMultiplier: 1 },
-              { action: "SELL", symbol: data.PE.symbol, strike: data.PE.strike, ltp: parseFloat(data.PE.ltp || 0), qtyMultiplier: 1 }
-            ]
-          });
-          setIsFetchingPreview(false);
-          return;
-        }
-      }
 
-      // 2. Try generic multi-leg preview API
+    try {
+      // First attempt backend strategy preview if route exists
       const res = await ApiClient.getStrategyPreview({
         strategy,
         symbol: indexSymbol,
@@ -80,66 +145,46 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
         param2: parseFloat(distance2 || 0),
         ratio: ratio
       });
-      setPreviewData(res.data || res);
-    } catch (err) {
-      // Fallback calculation for Strangle preview if backend route is not present
-      if (strategy === "SHORT_STRANGLE") {
-        const spot = parseFloat(spotPrice);
-        const step = indexSymbol === "BANKNIFTY" ? 100 : 50;
-        const ceStrike = Math.round((spot * (1 + parseFloat(distance1 || 0.5) / 100)) / step) * step;
-        const peStrike = Math.round((spot * (1 - parseFloat(distance2 || 0.5) / 100)) / step) * step;
 
-        setPreviewData({
-          netPremium: 0,
-          maxProfit: "Estimated at market",
-          maxLoss: "Unlimited",
-          legs: [
-            { action: "SELL", symbol: `${indexSymbol} CE (${ceStrike})`, strike: ceStrike, ltp: 0, qtyMultiplier: 1 },
-            { action: "SELL", symbol: `${indexSymbol} PE (${peStrike})`, strike: peStrike, ltp: 0, qtyMultiplier: 1 }
-          ]
-        });
-      } else {
-        setPreviewData(null);
+      const data = res?.data || res;
+      if (data && data.legs) {
+        setPreviewData(data);
+        setIsFetchingPreview(false);
+        return;
       }
-    } finally {
-      setIsFetchingPreview(false);
+    } catch (e) {
+      // Fallback to client-side strategy leg generator
     }
-  }, [strategy, indexSymbol, spotPrice, distance1, distance2, ratio]);
+
+    const calculated = calculateStrategyLegs(strategy, spotPrice, indexSymbol, distance1, distance2, ratio);
+    setPreviewData(calculated);
+    setIsFetchingPreview(false);
+  }, [strategy, indexSymbol, spotPrice, distance1, distance2, ratio, calculateStrategyLegs]);
 
   useEffect(() => { fetchLiveSpot(indexSymbol); }, [indexSymbol]);
   useEffect(() => { fetchPreview(); }, [fetchPreview]);
 
+  // 4. Handle Execution
   const handleExecute = async () => {
-    if (!spotPrice || !previewData) return;
+    if (!spotPrice || !previewData || !previewData.legs) return;
     const defaultLot = indexSymbol === "NIFTY" ? 65 : 20;
     const baseQty = customQty ? parseInt(customQty) : defaultLot;
 
     if (!window.confirm(`Execute ${activeStratConfig.label}?\nBase Qty: ${baseQty}`)) return;
 
     setExecuting(true);
-    setStatus({ type: "info", text: "⚡ Firing Orders..." });
+    setStatus({ type: "info", text: `⚡ Firing ${activeStratConfig.label} Orders...` });
 
     try {
-      let res;
-      if (strategy === "SHORT_STRANGLE") {
-        res = await ApiClient.executeStrangle({
-          symbol: indexSymbol,
-          spotPrice: parseFloat(spotPrice),
-          ceOtmPercent: parseFloat(distance1),
-          peOtmPercent: parseFloat(distance2),
-          customQuantity: baseQty
-        });
-      } else {
-        res = await ApiClient.executeStrategy({
-          strategy,
-          symbol: indexSymbol,
-          spotPrice: parseFloat(spotPrice),
-          baseQuantity: baseQty,
-          legs: previewData.legs
-        });
-      }
+      const res = await ApiClient.executeStrategy({
+        strategy,
+        symbol: indexSymbol,
+        spotPrice: parseFloat(spotPrice),
+        baseQuantity: baseQty,
+        legs: previewData.legs
+      });
 
-      setStatus({ type: "success", text: `✅ Strategy Executed Successfully!` });
+      setStatus({ type: "success", text: `✅ ${res?.message || 'Strategy Executed Successfully!'}` });
       if (onOrderExecuted) onOrderExecuted();
     } catch (err) {
       setStatus({ type: "error", text: `❌ Execution Failed: ${err.response?.data?.error || err.message}` });
@@ -152,13 +197,18 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
     <div className="card" style={{ marginBottom: "20px", border: "1px solid #3b82f6" }}>
       <div className="card-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <h2>⚡ Advanced Algo Builder</h2>
-        <button onClick={() => { fetchLiveSpot(indexSymbol); fetchPreview(); }} disabled={isFetchingPreview || isFetchingSpot} style={{ background: "#1e293b", color: "#38bdf8", border: "1px solid #38bdf8", padding: "6px 12px", borderRadius: "6px", cursor: "pointer", fontWeight: "600", fontSize: "0.85rem" }}>
+        <button 
+          type="button"
+          onClick={() => { fetchLiveSpot(indexSymbol); fetchPreview(); }} 
+          disabled={isFetchingPreview || isFetchingSpot} 
+          style={{ background: "#1e293b", color: "#38bdf8", border: "1px solid #38bdf8", padding: "6px 12px", borderRadius: "6px", cursor: "pointer", fontWeight: "600", fontSize: "0.85rem" }}
+        >
           {isFetchingPreview || isFetchingSpot ? "↻ Refreshing..." : "↻ Refresh Preview"}
         </button>
       </div>
 
       <div className="form-grid" style={{ marginBottom: '20px' }}>
-        {/* Strategy Selector */}
+        {/* Strategy Selector Tabs */}
         <div className="form-row" style={{ gridColumn: '1 / -1' }}>
           <label>Strategy Type</label>
           <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
@@ -180,7 +230,7 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
           </div>
         </div>
 
-        {/* Index & Spot */}
+        {/* Index Selector */}
         <div className="form-row">
           <label>Index Underlying</label>
           <select value={indexSymbol} onChange={(e) => setIndexSymbol(e.target.value)}>
@@ -189,16 +239,17 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
             <option value="SENSEX">SENSEX (BSE)</option>
           </select>
         </div>
-        
+
+        {/* Spot Price Input */}
         <div className="form-row">
           <label style={{ display: "flex", justifyContent: "space-between" }}>
             <span>Spot Price</span>
-            <span style={{color: '#3b82f6', cursor: 'pointer', fontSize: '12px'}} onClick={()=>fetchLiveSpot(indexSymbol)}>↻ Sync</span>
+            <span style={{ color: '#3b82f6', cursor: 'pointer', fontSize: '12px' }} onClick={() => fetchLiveSpot(indexSymbol)}>↻ Sync Spot</span>
           </label>
           <input type="number" value={spotPrice} onChange={(e) => setSpotPrice(e.target.value)} />
         </div>
 
-        {/* Dynamic Inputs Based on Strategy */}
+        {/* Dynamic Parameter Inputs Based on Selected Strategy */}
         {activeStratConfig.reqDist1 && (
           <div className="form-row">
             <label>{strategy.includes('SPREAD') ? 'Spread Width (% OTM)' : 'CE Distance (% OTM)'}</label>
@@ -226,19 +277,19 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
 
         <div className="form-row">
           <label>Base Lots (Default: {indexSymbol === "NIFTY" ? "65" : "20"})</label>
-          <input type="number" value={customQty} onChange={(e) => setCustomQty(e.target.value)} placeholder="Enter base quantity" />
+          <input type="text" inputMode="numeric" value={customQty} onChange={(e) => setCustomQty(e.target.value)} placeholder={`Default: ${indexSymbol === "NIFTY" ? "65" : "20"}`} />
         </div>
       </div>
 
       {/* MULTI-LEG PREVIEW BOX */}
       {previewData && previewData.legs ? (
-        <div style={{ background: "#111827", padding: "16px", borderRadius: "8px", margin: "16px 0", border: "1px solid rgba(255,255,255,0.05)" }}>
+        <div style={{ background: "#111827", padding: "16px", borderRadius: "8px", margin: "16px 0", border: "1px solid rgba(255,255,255,0.08)" }}>
           <h4 style={{ color: '#94a3b8', fontSize: '0.85rem', marginBottom: '12px', textTransform: 'uppercase' }}>Execution Legs</h4>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {previewData.legs.map((leg, i) => {
               const isBuy = leg.action === 'BUY';
               return (
-                <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: 'center', background: 'rgba(0,0,0,0.2)', padding: '10px 12px', borderRadius: '6px' }}>
+                <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: 'center', background: 'rgba(0,0,0,0.25)', padding: '10px 12px', borderRadius: '6px' }}>
                   <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
                     <span style={{ 
                       background: isBuy ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)', 
@@ -249,8 +300,8 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
                     </span>
                     <strong style={{ fontSize: '0.95rem' }}>{leg.symbol}</strong>
                   </div>
-                  <span style={{ fontFamily: 'monospace', fontSize: '1.05rem', color: '#10b981', fontWeight: 'bold' }}>
-                    {leg.ltp > 0 ? `₹${leg.ltp.toFixed(2)}` : 'Market Price'}
+                  <span style={{ fontFamily: 'monospace', fontSize: '0.9rem', color: '#10b981', fontWeight: 'bold' }}>
+                    {leg.ltp > 0 ? `₹${leg.ltp.toFixed(2)}` : 'At Market Price'}
                   </span>
                 </div>
               );
@@ -259,11 +310,8 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
           
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', paddingTop: '16px', borderTop: '1px dashed #334155' }}>
             <div style={{ display: 'flex', gap: '16px', fontSize: '0.8rem', color: '#94a3b8' }}>
-              <div>Max Profit: <strong style={{color: '#f8fafc'}}>{previewData.maxProfit}</strong></div>
-              <div>Max Loss: <strong style={{color: '#f8fafc'}}>{previewData.maxLoss}</strong></div>
-            </div>
-            <div style={{ fontSize: "1.2rem", fontWeight: "bold", color: "#10b981" }}>
-              Combined Premium: {previewData.maxProfit}
+              <div>Max Profit: <strong style={{ color: '#10b981' }}>{previewData.maxProfit}</strong></div>
+              <div>Max Loss: <strong style={{ color: '#ef4444' }}>{previewData.maxLoss}</strong></div>
             </div>
           </div>
         </div>
@@ -280,11 +328,11 @@ export function MultiLegAlgoPanel({ onOrderExecuted }) {
         disabled={executing || !previewData || !previewData.legs}
         style={{
           width: "100%", padding: "16px", marginTop: "10px", borderRadius: "8px", border: "none", color: "white", fontWeight: "700", fontSize: "1rem", cursor: executing || !previewData ? "not-allowed" : "pointer",
-          background: "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
-          boxShadow: "0 4px 14px rgba(239, 68, 68, 0.3)"
+          background: strategy.includes("SHORT") ? "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)" : "linear-gradient(135deg, #10b981 0%, #059669 100%)",
+          boxShadow: "0 4px 14px rgba(0,0,0,0.3)"
         }}
       >
-        {executing ? "⚡ Processing Sequence..." : `⚡ Execute ${activeStratConfig.label}`}
+        {executing ? "⚡ Processing Orders..." : `⚡ Execute ${activeStratConfig.label}`}
       </button>
 
       {status && (
