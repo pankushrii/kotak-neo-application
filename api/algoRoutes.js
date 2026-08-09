@@ -332,10 +332,18 @@ router.post("/execute-strangle", async (req, res) => {
     const ceOrderPayload = { trading_symbol: selectedCE.trdSymbol, quantity: String(orderQty), priceType: "L", price: finalCePrice, side: "SELL", product: "NRML" };
     const peOrderPayload = { trading_symbol: selectedPE.trdSymbol, quantity: String(orderQty), priceType: "L", price: finalPePrice, side: "SELL", product: "NRML" };
 
-    const [ceResult, peResult] = await Promise.all([
-      placeOrder(ceOrderPayload, session),
-      placeOrder(peOrderPayload, session)
-    ]);
+    // ⚡ Fast Sequential Strangle Execution (100ms Proxy Stagger to prevent socket collision)
+    console.log(`🚀 [Order 1/2] Firing CE Order via Proxy: ${selectedCE.trdSymbol}...`);
+    const ceOrderPromise = placeOrder(ceOrderPayload, session);
+
+    // 100ms non-blocking stagger to allow static proxy port 8080 tunnel creation
+    await new Promise(r => setTimeout(r, 100));
+
+    console.log(`🚀 [Order 2/2] Firing PE Order via Proxy: ${selectedPE.trdSymbol}...`);
+    const peOrderPromise = placeOrder(peOrderPayload, session);
+
+    // Await both order responses
+    const [ceResult, peResult] = await Promise.all([ceOrderPromise, peOrderPromise]);
 
     console.log("📥 [Order Responses Received Successfully]");
     console.log("──────────────────────────────────────────────────");
