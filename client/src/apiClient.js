@@ -60,10 +60,10 @@ export const ApiClient = {
 
   // ⚡ NEW ALGO API METHODS
   getStranglePreview(payload) {
-    return api.post("/algo/strangle-preview", payload).then((r) => r.data);
+    return api.post("/strangle-preview", payload).then((r) => r.data);
   },
 
   executeStrangle(payload) {
-    return api.post("/algo/execute-strangle", payload).then((r) => r.data);
+    return api.post("/execute-strangle", payload).then((r) => r.data);
   }
 };
