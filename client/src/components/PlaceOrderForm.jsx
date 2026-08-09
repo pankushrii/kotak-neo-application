@@ -48,7 +48,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
     const legId = Date.now().toString() + Math.random().toString(36).substring(2, 5);
 
-    // Initial item added with placeholder LTP
+    // Initial item added
     const newLeg = {
       id: legId,
       trading_symbol: contract.trdSymbol,
@@ -57,12 +57,11 @@ export function PlaceOrderForm({ onOrderPlaced }) {
       strike: contract.strike,
       type: contract.type,
       side: defaultSide,
-      lots: 1,
+      lots: "1",                        // Stored as string to allow seamless editing
       lotSize: lotSize,
       priceType: "MKT",
       price: contract.ltp || "", 
       ltp: contract.ltp || null,
-      isFetchingLtp: true,
       status: "PENDING"
     };
 
@@ -80,15 +79,14 @@ export function PlaceOrderForm({ onOrderPlaced }) {
               return { 
                 ...item, 
                 ltp: fetchedLtp, 
-                price: item.price || fetchedLtp, // Auto-fill price field with LTP
-                isFetchingLtp: false 
+                price: item.price || fetchedLtp
               };
             }
             return item;
           }));
         }
       } catch (err) {
-        setBasket(prev => prev.map(item => item.id === legId ? { ...item, isFetchingLtp: false } : item));
+        console.error("LTP fetch error:", err);
       }
     }
   };
@@ -99,7 +97,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
       if (item.id === id) {
         const updated = { ...item, [field]: value };
         
-        // Auto-fill price with LTP if switching from MKT to LMT and price is empty
+        // Auto-fill price input with LTP when switching from MKT to LMT
         if (field === "priceType" && value === "LMT" && !updated.price && updated.ltp) {
           updated.price = updated.ltp;
         }
@@ -119,15 +117,15 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
     const executionPromises = basket.map(async (item) => {
       try {
-        const finalLots = Number(item.lots) > 0 ? Number(item.lots) : 1;
+        const numLots = Number(item.lots) > 0 ? Number(item.lots) : 1;
         const payload = {
           trading_symbol: item.trading_symbol,
           pSymbol: item.pSymbol,
-          quantity: finalLots * Number(item.lotSize),
+          quantity: numLots * Number(item.lotSize),
           side: item.side,
           product: "NRML",
           priceType: item.priceType,
-          price: item.priceType === "MKT" ? 0 : Number(item.price)
+          price: item.priceType === "MKT" ? 0 : Number(item.price || item.ltp || 0)
         };
         const res = await ApiClient.placeOrder(payload);
         return { id: item.id, success: true, res };
@@ -275,93 +273,93 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         ) : (
           <div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '420px', overflowY: 'auto' }}>
-              {basket.map((item) => (
-                <div 
-                  key={item.id} 
-                  style={{ 
-                    background: '#141c2e', 
-                    padding: '12px', 
-                    borderRadius: '8px', 
-                    border: '1px solid rgba(255,255,255,0.08)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '10px'
-                  }}
-                >
-                  {/* Top Row: Symbol, Live LTP Badge & Remove Button */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              {basket.map((item) => {
+                const currentLots = Number(item.lots) || 1;
+
+                return (
+                  <div 
+                    key={item.id} 
+                    style={{ 
+                      background: '#141c2e', 
+                      padding: '12px', 
+                      borderRadius: '8px', 
+                      border: '1px solid rgba(255,255,255,0.08)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px'
+                    }}
+                  >
+                    {/* Top Row: Symbol & Delete Button */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <strong style={{ fontSize: '0.95rem' }}>{item.trading_symbol.replace(/^[A-Z]+\d+/, "")}</strong>
-                      
-                      {/* LTP Indicator Badge */}
-                      <span style={{ fontSize: '0.75rem', padding: '2px 6px', borderRadius: '4px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', fontWeight: '600' }}>
-                        {item.isFetchingLtp ? "Fetching LTP..." : item.ltp ? `LTP: ₹${item.ltp}` : "LTP: N/A"}
-                      </span>
+                      <button onClick={() => removeFromBasket(item.id)} style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: '1rem' }}>✕</button>
                     </div>
 
-                    <button onClick={() => removeFromBasket(item.id)} style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: '1rem' }}>✕</button>
+                    {/* Config Row: Action Side | Lots | Price Type | Price Field */}
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                      {/* Side Toggle */}
+                      <select 
+                        value={item.side} 
+                        onChange={(e) => updateBasketItem(item.id, "side", e.target.value)}
+                        style={{ flex: 1, padding: '6px', fontSize: '0.85rem', fontWeight: 'bold', color: item.side === 'BUY' ? '#10b981' : '#ef4444' }}
+                      >
+                        <option value="BUY">BUY</option>
+                        <option value="SELL">SELL</option>
+                      </select>
+
+                      {/* Lots Field - Completely editable */}
+                      <input 
+                        type="text" 
+                        inputMode="numeric"
+                        value={item.lots} 
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          // Allow blank string or numbers only
+                          if (val === "" || /^\d+$/.test(val)) {
+                            updateBasketItem(item.id, "lots", val);
+                          }
+                        }}
+                        onBlur={() => {
+                          // Reset to 1 if left empty when un-focused
+                          if (!item.lots || Number(item.lots) < 1) {
+                            updateBasketItem(item.id, "lots", "1");
+                          }
+                        }}
+                        style={{ width: '65px', padding: '6px', fontSize: '0.85rem', textAlign: 'center' }}
+                        title="Lots"
+                      />
+
+                      {/* Price Type (MKT / LMT) */}
+                      <select 
+                        value={item.priceType} 
+                        onChange={(e) => updateBasketItem(item.id, "priceType", e.target.value)}
+                        style={{ flex: 1, padding: '6px', fontSize: '0.85rem' }}
+                      >
+                        <option value="MKT">MKT</option>
+                        <option value="LMT">LMT</option>
+                      </select>
+
+                      {/* Dynamic Price Box: Shows live LTP as placeholder on MKT, editable on LMT */}
+                      <input 
+                        type="number" 
+                        step="0.05"
+                        disabled={item.priceType === "MKT"}
+                        value={item.priceType === "MKT" ? "" : item.price} 
+                        placeholder={item.ltp ? `${item.ltp}` : "Price"}
+                        onChange={(e) => updateBasketItem(item.id, "price", e.target.value)}
+                        style={{ flex: 1.2, padding: '6px', fontSize: '0.85rem', opacity: item.priceType === "MKT" ? 0.6 : 1 }}
+                      />
+                    </div>
+
+                    <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Total Qty: <strong style={{ color: '#f8fafc' }}>{currentLots * item.lotSize}</strong></span>
+                      {item.status !== "PENDING" && (
+                        <span style={{ color: item.status === "SUCCESS" ? "#10b981" : "#ef4444" }}>{item.msg}</span>
+                      )}
+                    </div>
                   </div>
-
-                  {/* Config Row: Action Side | Lots | Price Type | Limit Value */}
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    {/* Side Toggle */}
-                    <select 
-                      value={item.side} 
-                      onChange={(e) => updateBasketItem(item.id, "side", e.target.value)}
-                      style={{ flex: 1, padding: '6px', fontSize: '0.85rem', fontWeight: 'bold', color: item.side === 'BUY' ? '#10b981' : '#ef4444' }}
-                    >
-                      <option value="BUY">BUY</option>
-                      <option value="SELL">SELL</option>
-                    </select>
-
-                    {/* Lots Field */}
-                    <input 
-                      type="number" 
-                      min="1" 
-                      value={item.lots} 
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        updateBasketItem(item.id, "lots", val === "" ? "" : Math.max(1, parseInt(val) || 1));
-                      }}
-                      onBlur={() => {
-                        if (!item.lots || Number(item.lots) < 1) {
-                          updateBasketItem(item.id, "lots", 1);
-                        }
-                      }}
-                      style={{ width: '65px', padding: '6px', fontSize: '0.85rem' }}
-                      title="Lots"
-                    />
-
-                    {/* Price Type */}
-                    <select 
-                      value={item.priceType} 
-                      onChange={(e) => updateBasketItem(item.id, "priceType", e.target.value)}
-                      style={{ flex: 1, padding: '6px', fontSize: '0.85rem' }}
-                    >
-                      <option value="MKT">MKT</option>
-                      <option value="LMT">LMT</option>
-                    </select>
-
-                    {/* Price Input - Auto-populated with LTP */}
-                    <input 
-                      type="number" 
-                      step="0.05"
-                      disabled={item.priceType === "MKT"}
-                      value={item.priceType === "MKT" ? "" : item.price} 
-                      placeholder={item.priceType === "MKT" ? "Market" : item.ltp ? `₹${item.ltp}` : "Price"}
-                      onChange={(e) => updateBasketItem(item.id, "price", e.target.value)}
-                      style={{ flex: 1.2, padding: '6px', fontSize: '0.85rem', opacity: item.priceType === "MKT" ? 0.5 : 1 }}
-                    />
-                  </div>
-
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Total Qty: <strong style={{ color: '#f8fafc' }}>{(Number(item.lots) || 1) * item.lotSize}</strong></span>
-                    {item.status !== "PENDING" && (
-                      <span style={{ color: item.status === "SUCCESS" ? "#10b981" : "#ef4444" }}>{item.msg}</span>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Execute Button */}
