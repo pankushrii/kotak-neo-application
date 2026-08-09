@@ -3,16 +3,18 @@
 const axios = require("axios");
 const { HttpsProxyAgent } = require("https-proxy-agent");
 const { apiConfigs } = require("./kotakConfig");
-const { setSession, getSession } = require("./sessionStore");
+const { setSession } = require("./sessionStore");
 
-// ---------- SEBI MANDATE PROXY CONFIGURATION ----------
-const PROXY_URL = process.env.PROXY_URL || "http://140.245.254.194:7378";
+// ---------- SEBI MANDATE PROXY CONFIGURATION WITH AUTH ----------
+const PROXY_URL = process.env.PROXY_URL || "http://myproxyuser:superpowers@2047@140.245.254.194:7378";
 
-// Helper to generate a fresh, non-blocking agent for single-shot fast execution
+// Helper to safely parse proxy URL with Basic Auth credentials
 function createFreshProxyAgent() {
-  return new HttpsProxyAgent(PROXY_URL, {
+  const parsedProxyUrl = new URL(PROXY_URL);
+
+  return new HttpsProxyAgent(parsedProxyUrl.href, {
     keepAlive: false,
-    timeout: 5000 // Strict 5s connection timeout for speed
+    timeout: 7000 // 7s strict timeout
   });
 }
 
@@ -23,9 +25,9 @@ const globalProxyConfig = {
   httpAgent: globalProxyAgent,
   proxy: false
 };
-// ------------------------------------------------------
+// -----------------------------------------------------------------
 
-// Fixed login base URLs
+// Fixed login base
 const FIXED_LOGIN_BASE = "https://mis.kotaksecurities.com";
 const TOTP_LOGIN_URL = `${FIXED_LOGIN_BASE}/login/1.0/tradeApiLogin`;
 const MPIN_VALIDATE_URL = `${FIXED_LOGIN_BASE}/login/1.0/tradeApiValidate`;
@@ -57,7 +59,7 @@ async function totpLogin(accountId, mpin, totp) {
       totp: String(totp)
     };
 
-    console.log(`📤 [Kotak Client] Sending Login for UCC: ${config.ucc} via Static Proxy`);
+    console.log(`📤 [Kotak Client] Sending Login for UCC: ${config.ucc} via Authenticated Proxy`);
 
     const res = await axios.post(TOTP_LOGIN_URL, payload, { 
       headers: accessHeaders(accountId),
@@ -119,7 +121,6 @@ async function loginWithTotp(accountId, mpin, totp) {
   return mpinValidate({ preAuthToken, preAuthSid, mpin, accountId });
 }
 
-// Session-based headers for quick APIs
 function sessionHeaders(session) {
   const token = session?.sessionToken;
   const sid = session?.sessionSid;
@@ -142,8 +143,8 @@ function baseUrlOrThrow(session) {
 
 // ---------- Trading APIs ----------
 
-async function placeOrder(uiPayload, session) {
-  console.log(`🚀 [Kotak Client Proxy Fast Fire]: ${uiPayload.trading_symbol}`);
+async function placeOrder(uiPayload, session, retries = 1) {
+  console.log(`🚀 [Kotak Client Authenticated Proxy]: Placing ${uiPayload.trading_symbol}...`);
 
   const baseUrl = baseUrlOrThrow(session);
   const url = `${baseUrl}/quick/order/rule/ms/place`;
@@ -167,15 +168,6 @@ async function placeOrder(uiPayload, session) {
     tt: uiPayload.side === "BUY" ? "B" : "S", 
   };
   
-  if (uiPayload.orderType === 'BO') {
-    jData.sot = 'LIMIT';
-    jData.slt = uiPayload.slt || 'Absolute';
-    jData.slv = uiPayload.slv || '0';
-    jData.sov = 'LIMIT';
-    jData.tlt = uiPayload.tlt || 'N';
-    jData.tsv = uiPayload.tsv || '0';
-  }
-  
   const formBody = new URLSearchParams({ jData: JSON.stringify(jData) }).toString();
 
   const headers_const = {
@@ -186,7 +178,6 @@ async function placeOrder(uiPayload, session) {
     "Sid": session.sessionSid || ""
   };
 
-  // Dedicated fresh proxy agent for concurrent non-blocking order placement
   const freshAgent = createFreshProxyAgent();
 
   try {
@@ -195,10 +186,17 @@ async function placeOrder(uiPayload, session) {
       httpsAgent: freshAgent,
       httpAgent: freshAgent,
       proxy: false,
-      timeout: 5000 // Strict 5s timeout cap
+      timeout: 7000
     });
     return res.data;
   } catch (err) {
+    const isTimeout = err.code === "ETIMEDOUT" || err.code === "ECONNABORTED" || err.message.includes("timeout");
+
+    if (isTimeout && retries > 0) {
+      console.warn(`⚠️ [Proxy Timeout] Retrying ${uiPayload.trading_symbol} immediately...`);
+      return placeOrder(uiPayload, session, retries - 1);
+    }
+
     console.error("❌ [Kotak Rejection]:", JSON.stringify(err.response?.data || err.message));
     throw err;
   }
