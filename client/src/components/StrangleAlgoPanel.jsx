@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { ApiClient } from "../apiClient";
 
 export function StrangleAlgoPanel({ onOrderExecuted }) {
   const [indexSymbol, setIndexSymbol] = useState("NIFTY");
   const [spotPrice, setSpotPrice] = useState("");
   const [isFetchingSpot, setIsFetchingSpot] = useState(false);
+  const [isFetchingPreview, setIsFetchingPreview] = useState(false);
   const [ceDistance, setCeDistance] = useState("0.5");
   const [peDistance, setPeDistance] = useState("0.5");
   const [customQty, setCustomQty] = useState("");
@@ -15,26 +16,39 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
   // Fetch Live Spot Price from Kotak Neo API
   const fetchLiveSpot = async (sym) => {
     setIsFetchingSpot(true);
-    console.log(`🔍 [UI] Requesting Live Spot Price for: ${sym}`);
-    
     try {
       const res = await ApiClient.getSpotPrice(sym);
-      console.log("📥 [UI Spot Price Response]:", res);
-
       const val = res?.spotPrice || res?.data?.spotPrice;
       
       if (val && !isNaN(parseFloat(val)) && parseFloat(val) > 0) {
-        console.log(`✅ [UI Spot Price Updated]: ₹${val}`);
         setSpotPrice(String(val));
-      } else {
-        console.warn("⚠️ [UI] Spot price was 0 or invalid in response. Check market session.");
       }
     } catch (err) {
-      console.error("❌ [UI Spot Price Error]:", err.message);
+      console.error("❌ Spot Price Error:", err.message);
     } finally {
       setIsFetchingSpot(false);
     }
   };
+
+  // Single-shot preview fetch (NO setInterval polling)
+  const fetchPreview = useCallback(async () => {
+    if (!spotPrice || parseFloat(spotPrice) <= 0) return;
+
+    setIsFetchingPreview(true);
+    try {
+      const res = await ApiClient.getStranglePreview({
+        symbol: indexSymbol,
+        spotPrice: parseFloat(spotPrice),
+        ceOtmPercent: parseFloat(ceDistance || 0),
+        peOtmPercent: parseFloat(peDistance || 0)
+      });
+      setPreviewData(res.data);
+    } catch (err) {
+      console.warn("⚠️ Preview fetch failed:", err.message);
+    } finally {
+      setIsFetchingPreview(false);
+    }
+  }, [indexSymbol, spotPrice, ceDistance, peDistance]);
 
   const handleIndexChange = (newSymbol) => {
     setIndexSymbol(newSymbol);
@@ -42,34 +56,15 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
     fetchLiveSpot(newSymbol);
   };
 
-  // Fetch live spot on component mount
+  // 1. Fetch live spot on component mount (when coming to Algo tab)
   useEffect(() => {
     fetchLiveSpot(indexSymbol);
   }, []);
 
-  // Poll option strangle preview every 2 seconds once spot price is set
+  // 2. Fetch preview ONCE when inputs change or when tab mounts (No continuous interval!)
   useEffect(() => {
-    let interval;
-    if (spotPrice && parseFloat(spotPrice) > 0) {
-      const fetchPreview = async () => {
-        try {
-          const res = await ApiClient.getStranglePreview({
-            symbol: indexSymbol,
-            spotPrice: parseFloat(spotPrice),
-            ceOtmPercent: parseFloat(ceDistance || 0),
-            peOtmPercent: parseFloat(peDistance || 0)
-          });
-          setPreviewData(res.data);
-        } catch (err) {
-          // Keep loop smooth
-        }
-      };
-
-      fetchPreview();
-      interval = setInterval(fetchPreview, 2000);
-    }
-    return () => clearInterval(interval);
-  }, [indexSymbol, spotPrice, ceDistance, peDistance]);
+    fetchPreview();
+  }, [fetchPreview]);
 
   const handleExecute = async () => {
     if (!spotPrice || parseFloat(spotPrice) <= 0) {
@@ -114,9 +109,30 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
 
   return (
     <div className="card" style={{ marginBottom: "20px", border: "1px solid #3b82f6" }}>
-      <div className="card-head">
+      <div className="card-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <h2>⚡ 9:15 AM Live Algo Monitor</h2>
-        <span className="status-badge online">● REAL-TIME SPOT STREAM</span>
+        
+        {/* TOP REFRESH BUTTON */}
+        <button
+          type="button"
+          onClick={() => {
+            fetchLiveSpot(indexSymbol);
+            fetchPreview();
+          }}
+          disabled={isFetchingPreview || isFetchingSpot}
+          style={{
+            background: "#1e293b",
+            color: "#38bdf8",
+            border: "1px solid #38bdf8",
+            padding: "6px 12px",
+            borderRadius: "6px",
+            cursor: "pointer",
+            fontWeight: "600",
+            fontSize: "0.85rem"
+          }}
+        >
+          {isFetchingPreview || isFetchingSpot ? "↻ Refreshing..." : "↻ Refresh Preview"}
+        </button>
       </div>
 
       <div className="form-grid">
@@ -141,7 +157,7 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           </div>
         </div>
 
-        {/* Spot Price Input with Live Sync Button */}
+        {/* Spot Price Input */}
         <div className="form-row">
           <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span>{indexSymbol} Spot Price</span>
@@ -150,7 +166,7 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
               onClick={() => fetchLiveSpot(indexSymbol)}
               style={{ background: "none", border: "none", color: "#3b82f6", cursor: "pointer", fontSize: "0.8rem" }}
             >
-              {isFetchingSpot ? "↻ Fetching..." : "↻ Sync Live Spot"}
+              {isFetchingSpot ? "↻ Fetching..." : "↻ Sync Spot"}
             </button>
           </label>
           <input
