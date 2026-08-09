@@ -27,7 +27,7 @@ function sessionHeadersOrThrow(session) {
     "Content-Type": "application/json",
     "neo-fin-key": config.neoFinKey || "neotradeapi",
     Auth: session.sessionToken,
-    Authorization: config.authorization, // 👈 CRITICAL: Fixes 401 Unauthorized!
+    Authorization: config.authorization,
     ...(session.sessionSid && session.sessionSid !== "none" && { sid: session.sessionSid })
   };
 }
@@ -128,18 +128,20 @@ router.post("/strangle-preview", async (req, res) => {
       return res.status(400).json({ error: "Could not locate matching contracts." });
     }
 
-    console.log(`🎯 [Algo Route] Selected Strikes -> CE: ${selectedCE.trdSymbol}, PE: ${selectedPE.trdSymbol}`);
+    // Explicitly grab the numeric tokens (pSymbol) instead of Trading Symbols
+    const ceToken = selectedCE.pSymbol || selectedCE.token;
+    const peToken = selectedPE.pSymbol || selectedPE.token;
+
+    console.log(`🎯 [Algo Route] Selected Strikes -> CE: ${selectedCE.trdSymbol} (Token: ${ceToken}), PE: ${selectedPE.trdSymbol} (Token: ${peToken})`);
 
     // Build headers with Authorization Token
     const headers = sessionHeadersOrThrow(session);
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
-
     const exch = selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo");
-    const ceSymbol = selectedCE.trdSymbol || selectedCE.pSymbol;
-    const peSymbol = selectedPE.trdSymbol || selectedPE.pSymbol;
 
-    const ceQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${ceSymbol}/ltp`;
-    const peQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${peSymbol}/ltp`;
+    // URL encode the pipe character as %7C
+    const ceQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${ceToken}/ltp`;
+    const peQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${peToken}/ltp`;
 
     console.log(`📤 [Quotes Request] GET ${ceQuoteUrl}`);
     console.log(`📤 [Quotes Request] GET ${peQuoteUrl}`);
@@ -259,12 +261,14 @@ router.post("/execute-strangle", async (req, res) => {
 
     try {
       const exch = selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo");
-      const ceSymbol = selectedCE.trdSymbol || selectedCE.pSymbol;
-      const peSymbol = selectedPE.trdSymbol || selectedPE.pSymbol;
+      
+      // Explicitly grab the numeric tokens (pSymbol)
+      const ceToken = selectedCE.pSymbol || selectedCE.token;
+      const peToken = selectedPE.pSymbol || selectedPE.token;
 
       const [ceRes, peRes] = await Promise.all([
-        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${ceSymbol}/ltp`, { headers, timeout: 5000 }).catch(() => null),
-        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${peSymbol}/ltp`, { headers, timeout: 5000 }).catch(() => null)
+        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${ceToken}/ltp`, { headers, timeout: 5000 }).catch(() => null),
+        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${peToken}/ltp`, { headers, timeout: 5000 }).catch(() => null)
       ]);
 
       rawCeLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || 0);
