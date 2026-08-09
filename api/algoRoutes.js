@@ -40,6 +40,9 @@ function parseExpiryFromToken(tokenStr) {
 
 // 🎯 GET /api/algo/spot-price (Fetch Live NIFTY / SENSEX Spot Value)
 router.get("/spot-price", async (req, res) => {
+  console.log("──────────────────────────────────────────────────");
+  console.log("📥 [Spot Price Route] GET /api/algo/spot-price called for symbol:", req.query.symbol);
+
   try {
     const { symbol = "NIFTY" } = req.query;
     const session = getSessionFromReq(req);
@@ -47,17 +50,31 @@ router.get("/spot-price", async (req, res) => {
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
 
     const isSensex = symbol.toUpperCase() === "SENSEX" || symbol.toUpperCase() === "BSX";
+    
+    // Primary index token lookup: Nifty 50 = nse_cm|26000, SENSEX = bse_cm|1
     const exch = isSensex ? "bse_cm" : "nse_cm";
     const spotToken = isSensex ? "1" : "26000";
 
     const url = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${spotToken}/ltp`;
-    const response = await axios.get(url, { headers, timeout: 4000 });
+    console.log(`📤 [Spot Price Request] GET ${url}`);
 
-    const item = Array.isArray(response.data) ? response.data[0] : (response.data?.data || response.data);
-    const spotLtp = parseFloat(item?.ltp || item?.lastPrice || 0);
+    const response = await axios.get(url, { headers, timeout: 5000 }).catch(err => {
+      console.warn("⚠️ [Spot Price Request Failed]:", err.response?.data || err.message);
+      return null;
+    });
 
-    res.json({ success: true, symbol: symbol.toUpperCase(), spotPrice: spotLtp });
+    console.log("📥 [Spot Price Raw Response]:", JSON.stringify(response?.data || {}));
+
+    const rawData = response?.data;
+    const item = Array.isArray(rawData) ? rawData[0] : (rawData?.data || rawData);
+    const spotLtp = parseFloat(item?.ltp || item?.lastPrice || item?.stkPrc || 0);
+
+    console.log(`💰 [Spot Price Parsed] Symbol: ${symbol.toUpperCase()} | Spot LTP: ₹${spotLtp}`);
+    console.log("──────────────────────────────────────────────────");
+
+    res.json({ success: true, symbol: symbol.toUpperCase(), spotPrice: spotLtp, raw: rawData });
   } catch (err) {
+    console.error("❌ [Spot Price Route Error]:", err.message);
     res.status(500).json({ error: err.message });
   }
 });
