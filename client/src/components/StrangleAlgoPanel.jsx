@@ -15,13 +15,24 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
   // Fetch Live Spot Price from Kotak
   const fetchLiveSpot = async (sym) => {
     setIsFetchingSpot(true);
+    console.log(`🔍 [UI] Requesting Live Spot Price for: ${sym}`);
+    
     try {
       const res = await ApiClient.getSpotPrice(sym);
-      if (res.spotPrice && res.spotPrice > 0) {
-        setSpotPrice(String(res.spotPrice));
+      console.log("📥 [UI Spot Price Response]:", res);
+
+      const val = res?.spotPrice || res?.data?.spotPrice;
+      
+      if (val && !isNaN(parseFloat(val)) && parseFloat(val) > 0) {
+        console.log(`✅ [UI Spot Price Set]: ₹${val}`);
+        setSpotPrice(String(val));
+      } else {
+        console.warn("⚠️ [UI] Spot price was 0 or invalid in response. Using default fallback.");
+        setSpotPrice(sym === "NIFTY" ? "24500" : "80000");
       }
     } catch (err) {
-      console.warn("⚠️ Could not fetch live spot price:", err.message);
+      console.error("❌ [UI Spot Price Error]:", err.message);
+      setSpotPrice(sym === "NIFTY" ? "24500" : "80000");
     } finally {
       setIsFetchingSpot(false);
     }
