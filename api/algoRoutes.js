@@ -53,29 +53,41 @@ router.get("/spot-price", async (req, res) => {
     const cleanSymbol = symbol.toUpperCase();
     const isSensex = cleanSymbol === "SENSEX" || cleanSymbol === "BSX";
 
-    // Primary Index Symbols for Kotak Neo
-    const exch = isSensex ? "bse_idx" : "nse_idx";
-    const symbolString = isSensex ? "SENSEX" : "Nifty 50";
+    // Build URL using verified working endpoints:
+    // SENSEX: bse_cm|SENSEX/all
+    // NIFTY:  nse_cm|Nifty 50/all
+    const exch = isSensex ? "bse_cm" : "nse_cm";
+    const symbolStr = isSensex ? "SENSEX" : "Nifty 50";
 
-    const url = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${encodeURIComponent(symbolString)}/ltp`;
-    console.log(`📤 [Spot Price GET Request] ${url}`);
+    const spotUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${encodeURIComponent(symbolStr)}/all`;
+    console.log(`📤 [Spot Price GET Request] ${spotUrl}`);
 
-    let response = await axios.get(url, { headers, timeout: 5000 }).catch(async (err) => {
-      console.warn("⚠️ [Spot Price GET Primary Failed]:", err.response?.data || err.message);
+    let response = await axios.get(spotUrl, { headers, timeout: 5000 }).catch(async (err) => {
+      console.warn("⚠️ [Spot Price Primary Failed]:", err.response?.data || err.message);
       
-      // Fallback: Try Cash Segment with numeric token
-      const fallbackToken = isSensex ? "1" : "26000";
-      const fallbackExch = isSensex ? "bse_cm" : "nse_cm";
-      const fallbackUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${fallbackExch}%7C${fallbackToken}/ltp`;
-      console.log(`🔄 [Spot Price Fallback GET Request] ${fallbackUrl}`);
-      return await axios.get(fallbackUrl, { headers, timeout: 5000 }).catch(() => null);
+      // Fallback: try numeric cash token nse_cm|26000/all
+      if (!isSensex) {
+        const fallbackUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/nse_cm%7C26000/all`;
+        console.log(`🔄 [Spot Price Fallback GET Request] ${fallbackUrl}`);
+        return await axios.get(fallbackUrl, { headers, timeout: 5000 }).catch(() => null);
+      }
+      return null;
     });
 
     console.log("📥 [Spot Price Raw Response]:", JSON.stringify(response?.data || {}));
 
     const rawData = response?.data;
     const item = Array.isArray(rawData) ? rawData[0] : (rawData?.data || rawData);
-    const spotLtp = parseFloat(item?.ltp || item?.lastPrice || item?.stkPrc || 0);
+    
+    // Safely parse LTP from /all quote object
+    const spotLtp = parseFloat(
+      item?.ltp || 
+      item?.lastPrice || 
+      item?.stkPrc || 
+      item?.close || 
+      item?.c || 
+      0
+    );
 
     console.log(`💰 [Spot Price Parsed] Symbol: ${cleanSymbol} | Spot LTP: ₹${spotLtp}`);
     console.log("──────────────────────────────────────────────────");
