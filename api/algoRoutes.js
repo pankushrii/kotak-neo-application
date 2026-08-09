@@ -128,18 +128,15 @@ router.post("/strangle-preview", async (req, res) => {
       return res.status(400).json({ error: "Could not locate matching contracts." });
     }
 
-    // Explicitly grab the numeric tokens (pSymbol) instead of Trading Symbols
     const ceToken = selectedCE.pSymbol || selectedCE.token;
     const peToken = selectedPE.pSymbol || selectedPE.token;
 
     console.log(`🎯 [Algo Route] Selected Strikes -> CE: ${selectedCE.trdSymbol} (Token: ${ceToken}), PE: ${selectedPE.trdSymbol} (Token: ${peToken})`);
 
-    // Build headers with Authorization Token
     const headers = sessionHeadersOrThrow(session);
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
     const exch = selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo");
 
-    // URL encode the pipe character as %7C
     const ceQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${ceToken}/ltp`;
     const peQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${peToken}/ltp`;
 
@@ -164,8 +161,12 @@ router.post("/strangle-preview", async (req, res) => {
       if (ceRes?.data) console.log("📥 [CE Quote Raw Response]:", JSON.stringify(ceRes.data));
       if (peRes?.data) console.log("📥 [PE Quote Raw Response]:", JSON.stringify(peRes.data));
 
-      ceLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || (Array.isArray(ceRes?.data?.data) ? ceRes?.data?.data[0]?.ltp : 0) || 0);
-      peLtp = parseFloat(peRes?.data?.data?.ltp || peRes?.data?.ltp || (Array.isArray(peRes?.data?.data) ? peRes?.data?.data[0]?.ltp : 0) || 0);
+      // FIXED ARRAY EXTRACTION HERE
+      const ceItem = Array.isArray(ceRes?.data) ? ceRes.data[0] : (ceRes?.data?.data || ceRes?.data);
+      const peItem = Array.isArray(peRes?.data) ? peRes.data[0] : (peRes?.data?.data || peRes?.data);
+
+      ceLtp = parseFloat(ceItem?.ltp || ceItem?.lastPrice || 0);
+      peLtp = parseFloat(peItem?.ltp || peItem?.lastPrice || 0);
     } catch (e) {
       console.error("❌ [Quotes Fetch Exception]:", e.message);
     }
@@ -261,8 +262,6 @@ router.post("/execute-strangle", async (req, res) => {
 
     try {
       const exch = selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo");
-      
-      // Explicitly grab the numeric tokens (pSymbol)
       const ceToken = selectedCE.pSymbol || selectedCE.token;
       const peToken = selectedPE.pSymbol || selectedPE.token;
 
@@ -271,8 +270,11 @@ router.post("/execute-strangle", async (req, res) => {
         axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${peToken}/ltp`, { headers, timeout: 5000 }).catch(() => null)
       ]);
 
-      rawCeLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || 0);
-      rawPeLtp = parseFloat(peRes?.data?.data?.ltp || peRes?.data?.ltp || 0);
+      const ceItem = Array.isArray(ceRes?.data) ? ceRes.data[0] : (ceRes?.data?.data || ceRes?.data);
+      const peItem = Array.isArray(peRes?.data) ? peRes.data[0] : (peRes?.data?.data || peRes?.data);
+
+      rawCeLtp = parseFloat(ceItem?.ltp || ceItem?.lastPrice || 0);
+      rawPeLtp = parseFloat(peItem?.ltp || peItem?.lastPrice || 0);
     } catch (quoteErr) {
       console.warn("⚠️ Execution Quotes lookup failed:", quoteErr.message);
     }
