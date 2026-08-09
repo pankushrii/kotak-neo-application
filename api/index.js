@@ -4,9 +4,9 @@ const axios = require("axios");
 const zlib = require("zlib");
 const cookieParser = require("cookie-parser");
 
-// IMPORT MULTI-ACCOUNT CONFIG & CLIENT
 const { apiConfigs } = require("./kotakConfig");
 const { loginWithTotp, placeOrder, getOrders, getPositions } = require("./kotakClient");
+const algoRoutes = require("./algoRoutes"); // 👈 IMPORT ALGO MODULE
 
 const app = express();
 
@@ -17,7 +17,12 @@ app.use(express.json());
 let SCRIP_CACHE = { updatedAt: 0, rows: [], type: null, meta: { sourceUrl: null, count: 0 } };
 const CACHE_DURATION_MS = 24 * 60 * 60 * 1000;
 
-// --- Session Helpers ---
+// Share SCRIP_CACHE with sub-routers
+app.use((req, res, next) => {
+  req.app.set("SCRIP_CACHE", SCRIP_CACHE);
+  next();
+});
+
 function getSessionFromReq(req) {
   return {
     baseUrl: req.cookies.baseUrl,
@@ -29,9 +34,7 @@ function getSessionFromReq(req) {
 
 function sessionHeadersOrThrow(session) {
   if (!session.sessionToken) throw new Error("No sessionToken. Login first.");
-  
   const config = apiConfigs[session.accountId] || apiConfigs['1']; 
-  
   return {
     Accept: "application/json",
     "Content-Type": "application/json",
@@ -42,7 +45,6 @@ function sessionHeadersOrThrow(session) {
   };
 }
 
-// --- Scrip Master Utilities ---
 function extractStringsDeep(x, out) {
   if (!x) return;
   if (typeof x === "string") { out.push(x); return; }
@@ -147,8 +149,10 @@ function parseExpiryFromToken(tokenStr) {
   return new Date(2000 + parseInt(match[3]), months.indexOf(match[2]), parseInt(match[1]));
 }
 
-// --- API ROUTES ---
+// MOUNT DEDICATED ALGO MODULE
+app.use("/api/algo", algoRoutes);
 
+// --- BASE API ROUTES ---
 app.get("/api/auth/accounts", (req, res) => {
   try {
     const accounts = Object.keys(apiConfigs).map(key => {
@@ -243,28 +247,6 @@ app.get("/api/symbols", async (req, res) => {
   } catch (err) { res.status(401).json({ error: err.message }); }
 });
 
-app.post("/api/get-strike-prices", async (req, res) => {
-  try {
-    const { instrumentTokens } = req.body; 
-    const session = getSessionFromReq(req);
-    const headers = sessionHeadersOrThrow(session);
-
-    const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
-    const fullUrl = `${cleanBaseUrl}/quotes/v1/quotes`;
-    
-    const payload = {
-      instrumentTokens: instrumentTokens.map(t => ({
-        instrumentToken: String(t.instrument_token || t.instrumentToken),
-        exchangeSegment: t.exchange_segment || t.exchangeSegment
-      })),
-      quoteType: "ltp" 
-    };
-
-    const response = await axios.post(fullUrl, payload, { headers });
-    res.json(response.data);
-  } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
 app.post("/api/place-order", async (req, res) => {
   try {
     const session = getSessionFromReq(req);
@@ -339,181 +321,9 @@ app.get("/api/orders", async (req, res) => {
     res.json(orders);
   } catch (err) { 
     if (err.response) {
-      console.error("❌ [Orders API Error]:", err.response.status, JSON.stringify(err.response.data));
       return res.status(err.response.status).json(err.response.data);
     }
     res.status(500).json({ error: err.message }); 
-  }
-});
-
-// --- 9:15 AM AUTOMATED STRANGLE (0.1 DELTA) ALGO FIX ---
-app.post("/api/algo/execute-strangle-01", async (req, res) => {
-  try {
-    const { 
-      symbol = "NIFTY", 
-      spotPrice, 
-      customQuantity, 
-      orderType = "L", 
-      limitBufferPercent = 1,
-      fallbackPrice = 5 
-    } = req.body;
-
-    const session = getSessionFromReq(req);
-    
-    if (!session.sessionToken) {
-      return res.status(401).json({ error: "Unauthorized. Please login." });
-    }
-
-    const spot = parseFloat(spotPrice);
-    if (!spot || isNaN(spot)) {
-      return res.status(400).json({ error: "Valid spotPrice is required." });
-    }
-
-    const cleanSymbol = symbol.toUpperCase();
-    const isSensex = cleanSymbol === "SENSEX" || cleanSymbol === "BSX";
-
-    const lotSize = isSensex ? 20 : 65;
-    const orderQty = customQuantity ? parseInt(customQuantity) : lotSize;
-
-    // Fetch Master Option Chain Scrip
-    const cache = await fetchMasterScripCsvAndCache(false, session, true);
-    
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const processed = cache.rows.map((r) => {
-      const rowName = (r.name || "").toString().toUpperCase();
-      const isMatch = isSensex 
-        ? (rowName === "BSX" || rowName === "BSE SENSEX" || rowName === "SENSEX")
-        : (rowName === "NIFTY");
-
-      if (!isMatch) return null;
-
-      const tokenStr = (r.token || "").toUpperCase();
-      const match = tokenStr.match(/(\d{2}[A-Z]{3}\d{2})(\d+)(?:\.\d+)?(CE|PE)$/);
-      if (!match) return null;
-
-      return {
-        ...r,
-        strike: parseFloat(match[2]),
-        type: match[3],
-        dateObj: parseExpiryFromToken(match[1])
-      };
-    }).filter(Boolean);
-
-    const futureRows = processed
-      .filter(r => r.dateObj.getTime() >= today.getTime())
-      .sort((a, b) => a.dateObj - b.dateObj);
-
-    if (!futureRows.length) {
-      return res.status(404).json({ error: `No option contracts found for ${cleanSymbol}.` });
-    }
-
-    const nearestExpiryTime = futureRows[0].dateObj.getTime();
-    const nearestContracts = futureRows.filter(r => r.dateObj.getTime() === nearestExpiryTime);
-
-    // Distance offset for ~0.1 Delta
-    const otmOffsetPercent = isSensex ? 0.030 : 0.035; 
-    const targetCallStrike = spot * (1 + otmOffsetPercent);
-    const targetPutStrike = spot * (1 - otmOffsetPercent);
-
-    const callContracts = nearestContracts
-      .filter(r => r.type === "CE" && r.strike >= spot)
-      .sort((a, b) => Math.abs(a.strike - targetCallStrike) - Math.abs(b.strike - targetCallStrike));
-
-    const putContracts = nearestContracts
-      .filter(r => r.type === "PE" && r.strike <= spot)
-      .sort((a, b) => Math.abs(a.strike - targetPutStrike) - Math.abs(b.strike - targetPutStrike));
-
-    const selectedCE = callContracts[0];
-    const selectedPE = putContracts[0];
-
-    if (!selectedCE || !selectedPE) {
-      return res.status(400).json({ error: "Could not identify 0.1 Delta Call/Put contracts." });
-    }
-
-    // Fetch Individual LTPs using the exact Kotak LTP route
-    let rawCeLtp = 0;
-    let rawPeLtp = 0;
-
-    const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
-    const headers = sessionHeadersOrThrow(session);
-
-    try {
-      const exch = selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo");
-      
-      const [ceRes, peRes] = await Promise.all([
-        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedCE.pSymbol || selectedCE.trdSymbol}/ltp`, { headers }).catch(() => null),
-        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedPE.pSymbol || selectedPE.trdSymbol}/ltp`, { headers }).catch(() => null)
-      ]);
-
-      rawCeLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || 0);
-      rawPeLtp = parseFloat(peRes?.data?.data?.ltp || peRes?.data?.ltp || 0);
-    } catch (quoteErr) {
-      console.warn("⚠️ Quotes lookup skipped/failed, applying fallback price:", quoteErr.message);
-    }
-
-    // Calculate Limit Prices for SELL orders
-    const bufferFactor = 1 - (parseFloat(limitBufferPercent) / 100);
-
-    const finalCePrice = rawCeLtp > 0 
-      ? (rawCeLtp * bufferFactor).toFixed(2) 
-      : parseFloat(fallbackPrice).toFixed(2);
-
-    const finalPePrice = rawPeLtp > 0 
-      ? (rawPeLtp * bufferFactor).toFixed(2) 
-      : parseFloat(fallbackPrice).toFixed(2);
-
-    console.log(`🚀 [Algo] Executing 0.1 Delta Strangle: CE=${selectedCE.trdSymbol} @ ₹${finalCePrice}, PE=${selectedPE.trdSymbol} @ ₹${finalPePrice}`);
-
-    const ceOrderPayload = {
-      trading_symbol: selectedCE.trdSymbol,
-      quantity: String(orderQty),
-      priceType: "L",
-      price: finalCePrice,
-      side: "SELL",
-      product: "NRML"
-    };
-
-    const peOrderPayload = {
-      trading_symbol: selectedPE.trdSymbol,
-      quantity: String(orderQty),
-      priceType: "L",
-      price: finalPePrice,
-      side: "SELL",
-      product: "NRML"
-    };
-
-    // Execute Sell CE and Sell PE concurrently
-    const [ceResult, peResult] = await Promise.all([
-      placeOrder(ceOrderPayload, session),
-      placeOrder(peOrderPayload, session)
-    ]);
-
-    res.json({
-      success: true,
-      message: `${cleanSymbol} 0.1 Delta Strangle Executed (Limit Orders)!`,
-      details: {
-        symbol: cleanSymbol,
-        orderType: "L",
-        CE: { symbol: selectedCE.trdSymbol, strike: selectedCE.strike, limitPrice: finalCePrice, response: ceResult },
-        PE: { symbol: selectedPE.trdSymbol, strike: selectedPE.strike, limitPrice: finalPePrice, response: peResult }
-      }
-    });
-
-  } catch (err) {
-    console.error("❌ [Strangle Execution Error]:", err.response?.data || err.message);
-    res.status(500).json({ error: err.response?.data?.errMsg || err.message });
-  }
-});
-
-app.get("/api/debug-cache", async (req, res) => {
-  try {
-    const session = getSessionFromReq(req);
-    const cache = await fetchMasterScripCsvAndCache(false, session, true);
-    res.json({ totalRows: cache.rows.length, sample: cache.rows.slice(0, 200) });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
   }
 });
 
