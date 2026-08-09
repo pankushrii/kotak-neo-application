@@ -7,17 +7,25 @@ const { setSession, getSession } = require("./sessionStore");
 
 // ---------- SEBI MANDATE PROXY CONFIGURATION ----------
 const PROXY_URL = process.env.PROXY_URL || "http://140.245.254.194:8080";
-const proxyAgent = new HttpsProxyAgent(PROXY_URL);
 
-// Standard explicit configuration object for Axios requests
-const proxyConfig = {
-  httpsAgent: proxyAgent,
-  httpAgent: proxyAgent,
-  proxy: false // Disables Axios native proxy parsing
+// Helper to generate a fresh, non-blocking agent for single-shot fast execution
+function createFreshProxyAgent() {
+  return new HttpsProxyAgent(PROXY_URL, {
+    keepAlive: false,
+    timeout: 5000 // Strict 5s connection timeout for speed
+  });
+}
+
+// Global agent for standard login/queries
+const globalProxyAgent = createFreshProxyAgent();
+const globalProxyConfig = {
+  httpsAgent: globalProxyAgent,
+  httpAgent: globalProxyAgent,
+  proxy: false
 };
 // ------------------------------------------------------
 
-// From migration guide: fixed login base
+// Fixed login base URLs
 const FIXED_LOGIN_BASE = "https://mis.kotaksecurities.com";
 const TOTP_LOGIN_URL = `${FIXED_LOGIN_BASE}/login/1.0/tradeApiLogin`;
 const MPIN_VALIDATE_URL = `${FIXED_LOGIN_BASE}/login/1.0/tradeApiValidate`;
@@ -51,10 +59,9 @@ async function totpLogin(accountId, mpin, totp) {
 
     console.log(`📤 [Kotak Client] Sending Login for UCC: ${config.ucc} via Static Proxy`);
 
-    // FORCE EXPLICIT PROXY AGENT HERE
     const res = await axios.post(TOTP_LOGIN_URL, payload, { 
       headers: accessHeaders(accountId),
-      ...proxyConfig 
+      ...globalProxyConfig 
     });
     
     const preAuthToken = res?.data?.data?.token || res?.data?.data?.Token || res?.data?.token;
@@ -81,10 +88,9 @@ async function mpinValidate({ preAuthToken, preAuthSid, mpin, accountId }) {
   if (preAuthSid) headers.sid = preAuthSid;
 
   try {
-    // FORCE EXPLICIT PROXY AGENT HERE
     const res = await axios.post(MPIN_VALIDATE_URL, payload, { 
       headers,
-      ...proxyConfig 
+      ...globalProxyConfig 
     });
 
     const token = res?.data?.data?.token || res?.data?.token;
@@ -137,7 +143,7 @@ function baseUrlOrThrow(session) {
 // ---------- Trading APIs ----------
 
 async function placeOrder(uiPayload, session) {
-  console.log("🚀 [Kotak Client]: placeOrder processing via Static Proxy");
+  console.log(`🚀 [Kotak Client Proxy Fast Fire]: ${uiPayload.trading_symbol}`);
 
   const baseUrl = baseUrlOrThrow(session);
   const url = `${baseUrl}/quick/order/rule/ms/place`;
@@ -180,11 +186,16 @@ async function placeOrder(uiPayload, session) {
     "Sid": session.sessionSid || ""
   };
 
+  // Dedicated fresh proxy agent for concurrent non-blocking order placement
+  const freshAgent = createFreshProxyAgent();
+
   try {
-    // FORCE EXPLICIT PROXY AGENT HERE
     const res = await axios.post(url, formBody, { 
       headers: headers_const,
-      ...proxyConfig
+      httpsAgent: freshAgent,
+      httpAgent: freshAgent,
+      proxy: false,
+      timeout: 5000 // Strict 5s timeout cap
     });
     return res.data;
   } catch (err) {
@@ -196,10 +207,9 @@ async function placeOrder(uiPayload, session) {
 async function getOrders(session) {
   const baseUrl = baseUrlOrThrow(session);
   const url = `${baseUrl}/quick/user/orders`;
-  // FORCE EXPLICIT PROXY AGENT HERE
   const res = await axios.get(url, { 
     headers: sessionHeaders(session),
-    ...proxyConfig
+    ...globalProxyConfig
   });
   return res.data;
 }
@@ -207,10 +217,9 @@ async function getOrders(session) {
 async function getPositions(session) {
   const baseUrl = baseUrlOrThrow(session);
   const url = `${baseUrl}/quick/user/positions`;
-  // FORCE EXPLICIT PROXY AGENT HERE
   const res = await axios.get(url, { 
     headers: sessionHeaders(session),
-    ...proxyConfig
+    ...globalProxyConfig
   });
   return res.data;
 }
@@ -221,10 +230,9 @@ async function searchScrip({ exchange_segment = "nse_cm", symbol }) {
   const payload = { exchange_segment, symbol, expiry: "", option_type: "", strike_price: "" };
 
   try {
-    // FORCE EXPLICIT PROXY AGENT HERE
     const res = await axios.post(url, payload, { 
       headers: sessionHeaders(),
-      ...proxyConfig
+      ...globalProxyConfig
     });
     return res.data;
   } catch (err) {
@@ -238,4 +246,4 @@ module.exports = {
   getOrders,
   getPositions,
   searchScrip
- };
+};
