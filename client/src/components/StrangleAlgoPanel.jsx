@@ -36,7 +36,7 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
       };
 
       fetchPreview();
-      interval = setInterval(fetchPreview, 1000); // 1-second live pricing tick
+      interval = setInterval(fetchPreview, 30000); // 30-second live pricing tick
     }
     return () => clearInterval(interval);
   }, [indexSymbol, spotPrice, ceDistance, peDistance]);
