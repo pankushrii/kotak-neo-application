@@ -24,7 +24,6 @@ export const ApiClient = {
   },
 
   placeOrder(body) {
-    console.log("placeOrder from apiClient", body);
     return api.post("/place-order", body).then((r) => r.data);
   },
 
@@ -43,7 +42,6 @@ export const ApiClient = {
   }, 
 
   getOptionChain(symbol, spotPrice) {
-    console.log(`📈 [Frontend]: Fetching Option Chain for ${symbol}...`);
     return api
       .get("/option-chain", { params: { symbol: symbol, spotPrice: spotPrice } })
       .then((r) => r.data);
@@ -60,9 +58,12 @@ export const ApiClient = {
       .then((r) => r.data);
   },
 
-  // ⚡ AUTOMATED 0.1 DELTA STRANGLE TRIGGER METHOD
-  executeStrangle01(payload) {
-    console.log("⚡ [Frontend] Triggering 0.1 Delta Strangle...", payload);
-    return api.post("/algo/execute-strangle-01", payload).then((r) => r.data);
+  // ⚡ NEW ALGO API METHODS
+  getStranglePreview(payload) {
+    return api.post("/algo/strangle-preview", payload).then((r) => r.data);
+  },
+
+  executeStrangle(payload) {
+    return api.post("/algo/execute-strangle", payload).then((r) => r.data);
   }
 };
