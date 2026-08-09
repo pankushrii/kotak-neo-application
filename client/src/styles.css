@@ -1167,3 +1167,44 @@ input:focus, select:focus {
   border-bottom: 1px dotted #ef4444;
   cursor: help;
 }
+
+/* Prevent accidental text highlight & double-tap zoom on touchable items */
+button, 
+.nav-btn, 
+.trade-cell, 
+.account-card, 
+.tab-btn, 
+.suggest-item {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+/* Fix iOS font-size zoom trigger on inputs */
+@media (max-width: 768px) {
+  input, select, textarea {
+    font-size: 16px !important; /* Prevents Safari from auto-zooming on focus */
+  }
+
+  /* Increase tap targets for table micro-buttons on mobile */
+  .btn-act.buy, 
+  .btn-act.sell, 
+  .btn-micro.buy, 
+  .btn-micro.sell {
+    width: 38px !important;
+    height: 38px !important;
+    font-size: 14px !important;
+  }
+
+  .btn-act.exit, 
+  .btn-micro.exit {
+    height: 38px !important;
+    padding: 0 12px !important;
+  }
+
+  /* Prevent overscroll bounce (pull-to-refresh interference) */
+  body {
+    overscroll-behavior-y: none;
+  }
+}
