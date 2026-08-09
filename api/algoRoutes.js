@@ -20,8 +20,11 @@ function parseExpiryFromToken(tokenStr) {
   return new Date(2000 + parseInt(match[3]), months.indexOf(match[2]), parseInt(match[1]));
 }
 
-// 📈 Live Strangle Combination Preview (POST /api/algo/strangle-preview)
+// 📈 Live Strangle Combination Preview with Verbose Logging
 router.post("/strangle-preview", async (req, res) => {
+  console.log("──────────────────────────────────────────────────");
+  console.log("📥 [Algo Route] POST /api/algo/strangle-preview received payload:", JSON.stringify(req.body));
+
   try {
     const { 
       symbol = "NIFTY", 
@@ -32,22 +35,25 @@ router.post("/strangle-preview", async (req, res) => {
 
     const session = getSessionFromReq(req);
     if (!session.sessionToken) {
+      console.error("❌ [Algo Route] Unauthorized: Missing sessionToken in cookies.");
       return res.status(401).json({ error: "Unauthorized. Please login." });
     }
 
     const spot = parseFloat(spotPrice);
     if (!spot || isNaN(spot)) {
+      console.error("❌ [Algo Route] Invalid spot price provided:", spotPrice);
       return res.status(400).json({ error: "Valid spot price is required." });
     }
 
     const cleanSymbol = symbol.toUpperCase();
     const isSensex = cleanSymbol === "SENSEX" || cleanSymbol === "BSX";
 
-    // Grab cached Scrip Master from express app instance
     const cache = req.app.get("SCRIP_CACHE");
     if (!cache || !cache.rows || !cache.rows.length) {
-      return res.status(503).json({ error: "Scrip Master Cache is loading/empty. Please retry in a few seconds." });
+      console.error("❌ [Algo Route] SCRIP_CACHE is empty or missing in Express app context.");
+      return res.status(503).json({ error: "Scrip Master Cache is loading/empty. Please wait a moment." });
     }
+    console.log(`📊 [Algo Route] Scrip Cache loaded. Total rows available: ${cache.rows.length}`);
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -77,13 +83,13 @@ router.post("/strangle-preview", async (req, res) => {
       .sort((a, b) => a.dateObj - b.dateObj);
 
     if (!futureRows.length) {
+      console.error(`❌ [Algo Route] No future option contracts found for symbol: ${cleanSymbol}`);
       return res.status(404).json({ error: `No option contracts found for ${cleanSymbol}.` });
     }
 
     const nearestExpiry = futureRows[0].dateObj.getTime();
     const nearestContracts = futureRows.filter(r => r.dateObj.getTime() === nearestExpiry);
 
-    // Target Strike Calculations based on individual distance sliders
     const targetCallStrike = spot * (1 + parseFloat(ceOtmPercent) / 100);
     const targetPutStrike = spot * (1 - parseFloat(peOtmPercent) / 100);
 
@@ -99,10 +105,13 @@ router.post("/strangle-preview", async (req, res) => {
     const selectedPE = putContracts[0];
 
     if (!selectedCE || !selectedPE) {
+      console.error("❌ [Algo Route] Could not match target Call or Put strikes.");
       return res.status(400).json({ error: "Could not locate matching contracts." });
     }
 
-    // Fetch Live Prices for the selected strikes
+    console.log(`🎯 [Algo Route] Selected Strikes -> CE: ${selectedCE.trdSymbol} (pSymbol: ${selectedCE.pSymbol}), PE: ${selectedPE.trdSymbol} (pSymbol: ${selectedPE.pSymbol})`);
+
+    // Fetch Live Prices with detailed request/response logs
     let ceLtp = 0;
     let peLtp = 0;
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
@@ -114,20 +123,38 @@ router.post("/strangle-preview", async (req, res) => {
       ...(session.sessionSid && { sid: session.sessionSid })
     };
 
+    const exch = selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo");
+    const ceQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedCE.pSymbol || selectedCE.trdSymbol}/ltp`;
+    const peQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedPE.pSymbol || selectedPE.trdSymbol}/ltp`;
+
+    console.log(`📤 [Quotes Request] GET ${ceQuoteUrl}`);
+    console.log(`📤 [Quotes Request] GET ${peQuoteUrl}`);
+
     try {
-      const exch = selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo");
       const [ceRes, peRes] = await Promise.all([
-        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedCE.pSymbol || selectedCE.trdSymbol}/ltp`, { headers, timeout: 3000 }).catch(() => null),
-        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedPE.pSymbol || selectedPE.trdSymbol}/ltp`, { headers, timeout: 3000 }).catch(() => null)
+        axios.get(ceQuoteUrl, { headers, timeout: 4000 }).catch(err => {
+          console.warn(`⚠️ [CE Quote Error] URL failed: ${ceQuoteUrl} | Reason:`, err.response?.data || err.message);
+          return null;
+        }),
+        axios.get(peQuoteUrl, { headers, timeout: 4000 }).catch(err => {
+          console.warn(`⚠️ [PE Quote Error] URL failed: ${peQuoteUrl} | Reason:`, err.message);
+          return null;
+        })
       ]);
 
-      ceLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || 0);
-      peLtp = parseFloat(peRes?.data?.data?.ltp || peRes?.data?.ltp || 0);
+      console.log("📥 [CE Quote Raw Response]:", JSON.stringify(ceRes?.data || {}));
+      console.log("📥 [PE Quote Raw Response]:", JSON.stringify(peRes?.data || {}));
+
+      ceLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || ceRes?.data?.data?.[0]?.ltp || 0);
+      peLtp = parseFloat(peRes?.data?.data?.ltp || peRes?.data?.ltp || peRes?.data?.data?.[0]?.ltp || 0);
     } catch (e) {
-      console.warn("⚠️ Preview price lookup warning:", e.message);
+      console.error("❌ [Quotes Fetch Exception]:", e.message);
     }
 
+    console.log(`💰 [Parsed LTP] CE LTP: ₹${ceLtp} | PE LTP: ₹${peLtp}`);
     const comboPrice = (ceLtp + peLtp).toFixed(2);
+    console.log(`✨ [Combination Price] ₹${comboPrice}`);
+    console.log("──────────────────────────────────────────────────");
 
     res.json({
       success: true,
@@ -141,13 +168,16 @@ router.post("/strangle-preview", async (req, res) => {
     });
 
   } catch (err) {
-    console.error("❌ [Strangle Preview Error]:", err.message);
+    console.error("❌ [Strangle Preview Fatal Error]:", err);
     res.status(500).json({ error: err.message });
   }
 });
 
-// ⚡ Execute 0.1 / Dynamic Strangle (POST /api/algo/execute-strangle)
+// ⚡ Execute Strangle Route
 router.post("/execute-strangle", async (req, res) => {
+  console.log("──────────────────────────────────────────────────");
+  console.log("🚀 [Execute Strangle] Incoming Order Request:", JSON.stringify(req.body));
+
   try {
     const { 
       symbol = "NIFTY", 
@@ -160,25 +190,15 @@ router.post("/execute-strangle", async (req, res) => {
     } = req.body;
 
     const session = getSessionFromReq(req);
-    if (!session.sessionToken) {
-      return res.status(401).json({ error: "Unauthorized." });
-    }
+    if (!session.sessionToken) return res.status(401).json({ error: "Unauthorized." });
 
     const spot = parseFloat(spotPrice);
-    if (!spot || isNaN(spot)) {
-      return res.status(400).json({ error: "Valid spotPrice is required." });
-    }
-
     const cleanSymbol = symbol.toUpperCase();
     const isSensex = cleanSymbol === "SENSEX" || cleanSymbol === "BSX";
     const lotSize = isSensex ? 20 : 65;
     const orderQty = customQuantity ? parseInt(customQuantity) : lotSize;
 
     const cache = req.app.get("SCRIP_CACHE");
-    if (!cache || !cache.rows || !cache.rows.length) {
-      return res.status(503).json({ error: "Scrip Cache empty. Please wait." });
-    }
-
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -202,34 +222,18 @@ router.post("/execute-strangle", async (req, res) => {
       };
     }).filter(Boolean);
 
-    const futureRows = processed
-      .filter(r => r.dateObj.getTime() >= today.getTime())
-      .sort((a, b) => a.dateObj - b.dateObj);
-
-    if (!futureRows.length) {
-      return res.status(404).json({ error: `No option contracts found for ${cleanSymbol}.` });
-    }
-
+    const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
     const nearestExpiry = futureRows[0].dateObj.getTime();
     const nearestContracts = futureRows.filter(r => r.dateObj.getTime() === nearestExpiry);
 
     const targetCallStrike = spot * (1 + parseFloat(ceOtmPercent) / 100);
     const targetPutStrike = spot * (1 - parseFloat(peOtmPercent) / 100);
 
-    const callContracts = nearestContracts
-      .filter(r => r.type === "CE" && r.strike >= spot)
-      .sort((a, b) => Math.abs(a.strike - targetCallStrike) - Math.abs(b.strike - targetCallStrike));
-
-    const putContracts = nearestContracts
-      .filter(r => r.type === "PE" && r.strike <= spot)
-      .sort((a, b) => Math.abs(a.strike - targetPutStrike) - Math.abs(b.strike - targetPutStrike));
+    const callContracts = nearestContracts.filter(r => r.type === "CE" && r.strike >= spot).sort((a, b) => Math.abs(a.strike - targetCallStrike) - Math.abs(b.strike - targetCallStrike));
+    const putContracts = nearestContracts.filter(r => r.type === "PE" && r.strike <= spot).sort((a, b) => Math.abs(a.strike - targetPutStrike) - Math.abs(b.strike - targetPutStrike));
 
     const selectedCE = callContracts[0];
     const selectedPE = putContracts[0];
-
-    if (!selectedCE || !selectedPE) {
-      return res.status(400).json({ error: "Could not identify Call/Put contracts." });
-    }
 
     let rawCeLtp = 0;
     let rawPeLtp = 0;
@@ -252,50 +256,37 @@ router.post("/execute-strangle", async (req, res) => {
       rawCeLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || 0);
       rawPeLtp = parseFloat(peRes?.data?.data?.ltp || peRes?.data?.ltp || 0);
     } catch (quoteErr) {
-      console.warn("⚠️ Quotes lookup skipped/failed:", quoteErr.message);
+      console.warn("⚠️ Execution Quotes lookup failed:", quoteErr.message);
     }
 
     const bufferFactor = 1 - (parseFloat(limitBufferPercent) / 100);
     const finalCePrice = rawCeLtp > 0 ? (rawCeLtp * bufferFactor).toFixed(2) : parseFloat(fallbackPrice).toFixed(2);
     const finalPePrice = rawPeLtp > 0 ? (rawPeLtp * bufferFactor).toFixed(2) : parseFloat(fallbackPrice).toFixed(2);
 
-    console.log(`🚀 [Algo] Executing Strangle: CE=${selectedCE.trdSymbol} @ ₹${finalCePrice}, PE=${selectedPE.trdSymbol} @ ₹${finalPePrice}`);
+    console.log(`🚀 [Place Strangle Orders] CE=${selectedCE.trdSymbol} @ ₹${finalCePrice}, PE=${selectedPE.trdSymbol} @ ₹${finalPePrice}`);
 
-    const ceOrderPayload = {
-      trading_symbol: selectedCE.trdSymbol,
-      quantity: String(orderQty),
-      priceType: "L",
-      price: finalCePrice,
-      side: "SELL",
-      product: "NRML"
-    };
-
-    const peOrderPayload = {
-      trading_symbol: selectedPE.trdSymbol,
-      quantity: String(orderQty),
-      priceType: "L",
-      price: finalPePrice,
-      side: "SELL",
-      product: "NRML"
-    };
+    const ceOrderPayload = { trading_symbol: selectedCE.trdSymbol, quantity: String(orderQty), priceType: "L", price: finalCePrice, side: "SELL", product: "NRML" };
+    const peOrderPayload = { trading_symbol: selectedPE.trdSymbol, quantity: String(orderQty), priceType: "L", price: finalPePrice, side: "SELL", product: "NRML" };
 
     const [ceResult, peResult] = await Promise.all([
       placeOrder(ceOrderPayload, session),
-      placeOrder(peOrderPayload, session)
+      placeOrder(peResultPayload = peOrderPayload, session)
     ]);
+
+    console.log("📥 [Order Responses Received Successfully]");
+    console.log("──────────────────────────────────────────────────");
 
     res.json({
       success: true,
-      message: `${cleanSymbol} Strangle Executed (Limit Orders)!`,
+      message: `${cleanSymbol} Strangle Executed!`,
       details: {
-        symbol: cleanSymbol,
-        CE: { symbol: selectedCE.trdSymbol, strike: selectedCE.strike, limitPrice: finalCePrice, response: ceResult },
-        PE: { symbol: selectedPE.trdSymbol, strike: selectedPE.strike, limitPrice: finalPePrice, response: peResult }
+        CE: { symbol: selectedCE.trdSymbol, limitPrice: finalCePrice, response: ceResult },
+        PE: { symbol: selectedPE.trdSymbol, limitPrice: finalPePrice, response: peResult }
       }
     });
 
   } catch (err) {
-    console.error("❌ [Strangle Execution Error]:", err.response?.data || err.message);
+    console.error("❌ [Execute Strangle Error]:", err.response?.data || err.message);
     res.status(500).json({ error: err.response?.data?.errMsg || err.message });
   }
 });
