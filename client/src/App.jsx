@@ -3,7 +3,7 @@ import { LoginPanel } from "./components/LoginPanel";
 import { PlaceOrderForm } from "./components/PlaceOrderForm";
 import { PositionsTable } from "./components/PositionsTable";
 import { OrdersTable } from "./components/OrdersTable";
-import { StrangleAlgoPanel } from "./components/StrangleAlgoPanel"; // 👈 IMPORT ALGO PANEL
+import { StrangleAlgoPanel } from "./components/MultiLegAlgoPanel"; // 👈 IMPORT ALGO PANEL
 import { ApiClient } from "./apiClient";
 import "./styles.css";
 
@@ -152,7 +152,7 @@ function App() {
             )}
 
             {activeTab === "algo" && (
-              <StrangleAlgoPanel
+              <MultiLegAlgoPanel
                 onOrderExecuted={() => {
                   setBanner("Strangle executed via Algo. Refreshing positions...");
                   setTimeout(() => setBanner(""), 3000);
