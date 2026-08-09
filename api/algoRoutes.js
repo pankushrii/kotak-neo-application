@@ -1,7 +1,7 @@
 // api/algoRoutes.js
 const express = require("express");
 const axios = require("axios");
-const router = express.Router(); // 👈 Properly initialized at the top!
+const router = express.Router();
 
 const { apiConfigs } = require("./kotakConfig");
 const { placeOrder } = require("./kotakClient");
@@ -39,7 +39,7 @@ function parseExpiryFromToken(tokenStr) {
   return new Date(2000 + parseInt(match[3]), months.indexOf(match[2]), parseInt(match[1]));
 }
 
-// 🎯 GET /api/algo/spot-price (Fetch Live NIFTY / SENSEX Spot Value via Quotes API)
+// 🎯 GET /api/algo/spot-price (Fetch Live NIFTY / SENSEX Spot Value)
 router.get("/spot-price", async (req, res) => {
   console.log("──────────────────────────────────────────────────");
   console.log("📥 [Spot Price Route] GET /api/algo/spot-price called for symbol:", req.query.symbol);
@@ -53,45 +53,29 @@ router.get("/spot-price", async (req, res) => {
     const cleanSymbol = symbol.toUpperCase();
     const isSensex = cleanSymbol === "SENSEX" || cleanSymbol === "BSX";
 
-    let spotLtp = 0;
+    // Primary Index Symbols for Kotak Neo
+    const exch = isSensex ? "bse_idx" : "nse_idx";
+    const symbolString = isSensex ? "SENSEX" : "Nifty 50";
 
-    // Kotak Neo Official Quotes POST Payload for Index Spot
-    const quotesPayload = {
-      instrumentTokens: [
-        {
-          instrumentToken: isSensex ? "1" : "26000",
-          exchangeSegment: isSensex ? "bse_cm" : "nse_cm"
-        }
-      ],
-      quoteType: "ltp"
-    };
+    const url = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${encodeURIComponent(symbolString)}/ltp`;
+    console.log(`📤 [Spot Price GET Request] ${url}`);
 
-    const quotesUrl = `${cleanBaseUrl}/quotes/v1/quotes`;
-    console.log(`📤 [Spot Price POST Request] ${quotesUrl} -> Payload:`, JSON.stringify(quotesPayload));
-
-    let response = await axios.post(quotesUrl, quotesPayload, { headers, timeout: 5000 }).catch(async (err) => {
-      console.warn("⚠️ [Spot Price POST Failed]:", err.response?.data || err.message);
+    let response = await axios.get(url, { headers, timeout: 5000 }).catch(async (err) => {
+      console.warn("⚠️ [Spot Price GET Primary Failed]:", err.response?.data || err.message);
       
-      // Fallback to nse_idx / bse_idx segment
-      const fallbackPayload = {
-        instrumentTokens: [
-          {
-            instrumentToken: isSensex ? "SENSEX" : "Nifty 50",
-            exchangeSegment: isSensex ? "bse_idx" : "nse_idx"
-          }
-        ],
-        quoteType: "ltp"
-      };
-      return await axios.post(quotesUrl, fallbackPayload, { headers, timeout: 5000 }).catch(() => null);
+      // Fallback: Try Cash Segment with numeric token
+      const fallbackToken = isSensex ? "1" : "26000";
+      const fallbackExch = isSensex ? "bse_cm" : "nse_cm";
+      const fallbackUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${fallbackExch}%7C${fallbackToken}/ltp`;
+      console.log(`🔄 [Spot Price Fallback GET Request] ${fallbackUrl}`);
+      return await axios.get(fallbackUrl, { headers, timeout: 5000 }).catch(() => null);
     });
 
     console.log("📥 [Spot Price Raw Response]:", JSON.stringify(response?.data || {}));
 
     const rawData = response?.data;
-    const itemArray = Array.isArray(rawData) ? rawData : (rawData?.data || rawData?.success || []);
-    const item = Array.isArray(itemArray) ? itemArray[0] : itemArray;
-
-    spotLtp = parseFloat(item?.ltp || item?.lastPrice || item?.stkPrc || item?.close || 0);
+    const item = Array.isArray(rawData) ? rawData[0] : (rawData?.data || rawData);
+    const spotLtp = parseFloat(item?.ltp || item?.lastPrice || item?.stkPrc || 0);
 
     console.log(`💰 [Spot Price Parsed] Symbol: ${cleanSymbol} | Spot LTP: ₹${spotLtp}`);
     console.log("──────────────────────────────────────────────────");
