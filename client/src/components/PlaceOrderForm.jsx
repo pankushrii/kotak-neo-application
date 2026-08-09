@@ -85,10 +85,11 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
     const executionPromises = basket.map(async (item) => {
       try {
+        const finalLots = Number(item.lots) > 0 ? Number(item.lots) : 1;
         const payload = {
           trading_symbol: item.trading_symbol,
           pSymbol: item.pSymbol,
-          quantity: Number(item.lots) * Number(item.lotSize),
+          quantity: finalLots * Number(item.lotSize),
           side: item.side,
           product: "NRML",
           priceType: item.priceType,
@@ -271,12 +272,20 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                       <option value="SELL">SELL</option>
                     </select>
 
-                    {/* Lots */}
+                    {/* Lots Field - Fixed to allow clearing and typing freely */}
                     <input 
                       type="number" 
                       min="1" 
                       value={item.lots} 
-                      onChange={(e) => updateBasketItem(item.id, "lots", Math.max(1, parseInt(e.target.value) || 1))}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateBasketItem(item.id, "lots", val === "" ? "" : Math.max(1, parseInt(val) || 1));
+                      }}
+                      onBlur={() => {
+                        if (!item.lots || Number(item.lots) < 1) {
+                          updateBasketItem(item.id, "lots", 1);
+                        }
+                      }}
                       style={{ width: '65px', padding: '6px', fontSize: '0.85rem' }}
                       title="Lots"
                     />
@@ -304,7 +313,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                   </div>
 
                   <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Total Qty: <strong style={{ color: '#f8fafc' }}>{item.lots * item.lotSize}</strong></span>
+                    <span>Total Qty: <strong style={{ color: '#f8fafc' }}>{(Number(item.lots) || 1) * item.lotSize}</strong></span>
                     {item.status !== "PENDING" && (
                       <span style={{ color: item.status === "SUCCESS" ? "#10b981" : "#ef4444" }}>{item.msg}</span>
                     )}
