@@ -3,7 +3,7 @@ import { LoginPanel } from "./components/LoginPanel";
 import { PlaceOrderForm } from "./components/PlaceOrderForm";
 import { PositionsTable } from "./components/PositionsTable";
 import { OrdersTable } from "./components/OrdersTable";
-import { StrangleAlgoPanel } from "./components/StrangleAlgoPanel"; // 👈 IMPORTED HERE
+import { StrangleAlgoPanel } from "./components/StrangleAlgoPanel"; // 👈 IMPORT ALGO PANEL
 import { ApiClient } from "./apiClient";
 import "./styles.css";
 
@@ -65,7 +65,7 @@ function App() {
   return (
     <div className="app-container">
       
-      {/* TOP HEADER */}
+      {/* HEADER */}
       <header className="app-header">
         <div className="logo">
           <span className="logo-icon">⚡</span>
@@ -121,6 +121,12 @@ function App() {
                 Trade
               </button>
               <button
+                className={`nav-btn ${activeTab === "algo" ? "active" : ""}`}
+                onClick={() => setActiveTab("algo")}
+              >
+                ⚡ Algo
+              </button>
+              <button
                 className={`nav-btn ${activeTab === "positions" ? "active" : ""}`}
                 onClick={() => setActiveTab("positions")}
               >
@@ -134,26 +140,25 @@ function App() {
               </button>
             </div>
 
+            {/* TAB CONTENTS */}
             {activeTab === "trade" && (
-              <>
-                {/* ⚡ 0.1 DELTA STRANGLE ALGO PANEL */}
-                <StrangleAlgoPanel
-                  onOrderExecuted={() => {
-                    setBanner("Strangle orders placed successfully. Refreshing positions...");
-                    setTimeout(() => setBanner(""), 3000);
-                    refreshData();
-                  }}
-                />
+              <PlaceOrderForm
+                onOrderPlaced={() => {
+                  setBanner("Order request sent. Refreshing…");
+                  setTimeout(() => setBanner(""), 2500);
+                  refreshData();
+                }}
+              />
+            )}
 
-                {/* MANUAL PLACE ORDER FORM */}
-                <PlaceOrderForm
-                  onOrderPlaced={() => {
-                    setBanner("Order request sent. Refreshing…");
-                    setTimeout(() => setBanner(""), 2500);
-                    refreshData();
-                  }}
-                />
-              </>
+            {activeTab === "algo" && (
+              <StrangleAlgoPanel
+                onOrderExecuted={() => {
+                  setBanner("Strangle executed via Algo. Refreshing positions...");
+                  setTimeout(() => setBanner(""), 3000);
+                  refreshData();
+                }}
+              />
             )}
 
             {activeTab === "positions" && (
