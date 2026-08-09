@@ -12,7 +12,7 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
   const [executing, setExecuting] = useState(false);
   const [status, setStatus] = useState(null);
 
-  // Fetch Live Spot Price from Kotak
+  // Fetch Live Spot Price from Kotak Neo API
   const fetchLiveSpot = async (sym) => {
     setIsFetchingSpot(true);
     console.log(`🔍 [UI] Requesting Live Spot Price for: ${sym}`);
@@ -24,15 +24,13 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
       const val = res?.spotPrice || res?.data?.spotPrice;
       
       if (val && !isNaN(parseFloat(val)) && parseFloat(val) > 0) {
-        console.log(`✅ [UI Spot Price Set]: ₹${val}`);
+        console.log(`✅ [UI Spot Price Updated]: ₹${val}`);
         setSpotPrice(String(val));
       } else {
-        console.warn("⚠️ [UI] Spot price was 0 or invalid in response. Using default fallback.");
-        setSpotPrice(sym === "NIFTY" ? "24500" : "80000");
+        console.warn("⚠️ [UI] Spot price was 0 or invalid in response. Check market session.");
       }
     } catch (err) {
       console.error("❌ [UI Spot Price Error]:", err.message);
-      setSpotPrice(sym === "NIFTY" ? "24500" : "80000");
     } finally {
       setIsFetchingSpot(false);
     }
@@ -44,12 +42,12 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
     fetchLiveSpot(newSymbol);
   };
 
-  // Fetch spot on initial load
+  // Fetch live spot on component mount
   useEffect(() => {
     fetchLiveSpot(indexSymbol);
   }, []);
 
-  // Poll option strangle preview every 2 seconds
+  // Poll option strangle preview every 2 seconds once spot price is set
   useEffect(() => {
     let interval;
     if (spotPrice && parseFloat(spotPrice) > 0) {
@@ -143,7 +141,7 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           </div>
         </div>
 
-        {/* Spot Price with Live Sync Button */}
+        {/* Spot Price Input with Live Sync Button */}
         <div className="form-row">
           <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span>{indexSymbol} Spot Price</span>
