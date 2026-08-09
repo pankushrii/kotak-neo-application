@@ -2,14 +2,33 @@
 const express = require("express");
 const axios = require("axios");
 const router = express.Router();
+
+const { apiConfigs } = require("./kotakConfig");
 const { placeOrder } = require("./kotakClient");
 
+// --- Session & Header Helpers ---
 function getSessionFromReq(req) {
   return {
     baseUrl: req.cookies.baseUrl,
     sessionToken: req.cookies.sessionToken,
     sessionSid: req.cookies.sessionSid,
     accountId: req.cookies.accountId || '1'
+  };
+}
+
+function sessionHeadersOrThrow(session) {
+  if (!session.sessionToken) throw new Error("No sessionToken. Login first.");
+  
+  const config = apiConfigs[session.accountId] || apiConfigs['1']; 
+  if (!config) throw new Error(`Invalid Account Configuration for Account ID: ${session.accountId}`);
+
+  return {
+    Accept: "application/json",
+    "Content-Type": "application/json",
+    "neo-fin-key": config.neoFinKey || "neotradeapi",
+    Auth: session.sessionToken,
+    Authorization: config.authorization, // 👈 CRITICAL: Fixes 401 Unauthorized!
+    ...(session.sessionSid && session.sessionSid !== "none" && { sid: session.sessionSid })
   };
 }
 
@@ -20,7 +39,7 @@ function parseExpiryFromToken(tokenStr) {
   return new Date(2000 + parseInt(match[3]), months.indexOf(match[2]), parseInt(match[1]));
 }
 
-// 📈 Live Strangle Combination Preview with Verbose Logging
+// 📈 Live Strangle Combination Preview (POST /api/algo/strangle-preview)
 router.post("/strangle-preview", async (req, res) => {
   console.log("──────────────────────────────────────────────────");
   console.log("📥 [Algo Route] POST /api/algo/strangle-preview received payload:", JSON.stringify(req.body));
@@ -109,44 +128,42 @@ router.post("/strangle-preview", async (req, res) => {
       return res.status(400).json({ error: "Could not locate matching contracts." });
     }
 
-    console.log(`🎯 [Algo Route] Selected Strikes -> CE: ${selectedCE.trdSymbol} (pSymbol: ${selectedCE.pSymbol}), PE: ${selectedPE.trdSymbol} (pSymbol: ${selectedPE.pSymbol})`);
+    console.log(`🎯 [Algo Route] Selected Strikes -> CE: ${selectedCE.trdSymbol}, PE: ${selectedPE.trdSymbol}`);
 
-    // Fetch Live Prices with detailed request/response logs
-    let ceLtp = 0;
-    let peLtp = 0;
+    // Build headers with Authorization Token
+    const headers = sessionHeadersOrThrow(session);
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
-    const headers = {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      "neo-fin-key": "neotradeapi",
-      Auth: session.sessionToken,
-      ...(session.sessionSid && { sid: session.sessionSid })
-    };
 
     const exch = selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo");
-    const ceQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedCE.pSymbol || selectedCE.trdSymbol}/ltp`;
-    const peQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedPE.pSymbol || selectedPE.trdSymbol}/ltp`;
+    const ceSymbol = selectedCE.trdSymbol || selectedCE.pSymbol;
+    const peSymbol = selectedPE.trdSymbol || selectedPE.pSymbol;
+
+    const ceQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${ceSymbol}/ltp`;
+    const peQuoteUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${peSymbol}/ltp`;
 
     console.log(`📤 [Quotes Request] GET ${ceQuoteUrl}`);
     console.log(`📤 [Quotes Request] GET ${peQuoteUrl}`);
 
+    let ceLtp = 0;
+    let peLtp = 0;
+
     try {
       const [ceRes, peRes] = await Promise.all([
-        axios.get(ceQuoteUrl, { headers, timeout: 4000 }).catch(err => {
+        axios.get(ceQuoteUrl, { headers, timeout: 5000 }).catch(err => {
           console.warn(`⚠️ [CE Quote Error] URL failed: ${ceQuoteUrl} | Reason:`, err.response?.data || err.message);
           return null;
         }),
-        axios.get(peQuoteUrl, { headers, timeout: 4000 }).catch(err => {
-          console.warn(`⚠️ [PE Quote Error] URL failed: ${peQuoteUrl} | Reason:`, err.message);
+        axios.get(peQuoteUrl, { headers, timeout: 5000 }).catch(err => {
+          console.warn(`⚠️ [PE Quote Error] URL failed: ${peQuoteUrl} | Reason:`, err.response?.data || err.message);
           return null;
         })
       ]);
 
-      console.log("📥 [CE Quote Raw Response]:", JSON.stringify(ceRes?.data || {}));
-      console.log("📥 [PE Quote Raw Response]:", JSON.stringify(peRes?.data || {}));
+      if (ceRes?.data) console.log("📥 [CE Quote Raw Response]:", JSON.stringify(ceRes.data));
+      if (peRes?.data) console.log("📥 [PE Quote Raw Response]:", JSON.stringify(peRes.data));
 
-      ceLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || ceRes?.data?.data?.[0]?.ltp || 0);
-      peLtp = parseFloat(peRes?.data?.data?.ltp || peRes?.data?.ltp || peRes?.data?.data?.[0]?.ltp || 0);
+      ceLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || (Array.isArray(ceRes?.data?.data) ? ceRes?.data?.data[0]?.ltp : 0) || 0);
+      peLtp = parseFloat(peRes?.data?.data?.ltp || peRes?.data?.ltp || (Array.isArray(peRes?.data?.data) ? peRes?.data?.data[0]?.ltp : 0) || 0);
     } catch (e) {
       console.error("❌ [Quotes Fetch Exception]:", e.message);
     }
@@ -168,12 +185,12 @@ router.post("/strangle-preview", async (req, res) => {
     });
 
   } catch (err) {
-    console.error("❌ [Strangle Preview Fatal Error]:", err);
+    console.error("❌ [Strangle Preview Fatal Error]:", err.message);
     res.status(500).json({ error: err.message });
   }
 });
 
-// ⚡ Execute Strangle Route
+// ⚡ Execute Strangle Route (POST /api/algo/execute-strangle)
 router.post("/execute-strangle", async (req, res) => {
   console.log("──────────────────────────────────────────────────");
   console.log("🚀 [Execute Strangle] Incoming Order Request:", JSON.stringify(req.body));
@@ -237,20 +254,17 @@ router.post("/execute-strangle", async (req, res) => {
 
     let rawCeLtp = 0;
     let rawPeLtp = 0;
+    const headers = sessionHeadersOrThrow(session);
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
-    const headers = {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-      "neo-fin-key": "neotradeapi",
-      Auth: session.sessionToken,
-      ...(session.sessionSid && { sid: session.sessionSid })
-    };
 
     try {
       const exch = selectedCE.exchSeg || (isSensex ? "bse_fo" : "nse_fo");
+      const ceSymbol = selectedCE.trdSymbol || selectedCE.pSymbol;
+      const peSymbol = selectedPE.trdSymbol || selectedPE.pSymbol;
+
       const [ceRes, peRes] = await Promise.all([
-        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedCE.pSymbol || selectedCE.trdSymbol}/ltp`, { headers }).catch(() => null),
-        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${selectedPE.pSymbol || selectedPE.trdSymbol}/ltp`, { headers }).catch(() => null)
+        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${ceSymbol}/ltp`, { headers, timeout: 5000 }).catch(() => null),
+        axios.get(`${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}|${peSymbol}/ltp`, { headers, timeout: 5000 }).catch(() => null)
       ]);
 
       rawCeLtp = parseFloat(ceRes?.data?.data?.ltp || ceRes?.data?.ltp || 0);
@@ -270,7 +284,7 @@ router.post("/execute-strangle", async (req, res) => {
 
     const [ceResult, peResult] = await Promise.all([
       placeOrder(ceOrderPayload, session),
-      placeOrder(peResultPayload = peOrderPayload, session)
+      placeOrder(peOrderPayload, session)
     ]);
 
     console.log("📥 [Order Responses Received Successfully]");
