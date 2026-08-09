@@ -3,21 +3,42 @@ import { ApiClient } from "../apiClient";
 
 export function StrangleAlgoPanel({ onOrderExecuted }) {
   const [indexSymbol, setIndexSymbol] = useState("NIFTY");
-  const [spotPrice, setSpotPrice] = useState("24500");
-  const [ceDistance, setCeDistance] = useState("3.5");
-  const [peDistance, setPeDistance] = useState("3.5");
+  const [spotPrice, setSpotPrice] = useState("");
+  const [isFetchingSpot, setIsFetchingSpot] = useState(false);
+  const [ceDistance, setCeDistance] = useState("0.5");
+  const [peDistance, setPeDistance] = useState("0.5");
   const [customQty, setCustomQty] = useState("");
   const [previewData, setPreviewData] = useState(null);
   const [executing, setExecuting] = useState(false);
   const [status, setStatus] = useState(null);
 
-  const handleIndexChange = (newSymbol) => {
-    setIndexSymbol(newSymbol);
-    setSpotPrice(newSymbol === "NIFTY" ? "24500" : "80000");
-    setCustomQty("");
+  // Fetch Live Spot Price from Kotak
+  const fetchLiveSpot = async (sym) => {
+    setIsFetchingSpot(true);
+    try {
+      const res = await ApiClient.getSpotPrice(sym);
+      if (res.spotPrice && res.spotPrice > 0) {
+        setSpotPrice(String(res.spotPrice));
+      }
+    } catch (err) {
+      console.warn("⚠️ Could not fetch live spot price:", err.message);
+    } finally {
+      setIsFetchingSpot(false);
+    }
   };
 
-  // Real-time tick polling loop
+  const handleIndexChange = (newSymbol) => {
+    setIndexSymbol(newSymbol);
+    setCustomQty("");
+    fetchLiveSpot(newSymbol);
+  };
+
+  // Fetch spot on initial load
+  useEffect(() => {
+    fetchLiveSpot(indexSymbol);
+  }, []);
+
+  // Poll option strangle preview every 2 seconds
   useEffect(() => {
     let interval;
     if (spotPrice && parseFloat(spotPrice) > 0) {
@@ -31,26 +52,26 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           });
           setPreviewData(res.data);
         } catch (err) {
-          // Keep loop smooth on temporary Network glitches
+          // Keep loop smooth
         }
       };
 
       fetchPreview();
-      interval = setInterval(fetchPreview, 30000); // 30-second live pricing tick
+      interval = setInterval(fetchPreview, 2000);
     }
     return () => clearInterval(interval);
   }, [indexSymbol, spotPrice, ceDistance, peDistance]);
 
   const handleExecute = async () => {
     if (!spotPrice || parseFloat(spotPrice) <= 0) {
-      alert("Please enter a valid spot price.");
+      alert("Please enter or fetch a valid spot price.");
       return;
     }
 
     const defaultLot = indexSymbol === "NIFTY" ? 65 : 20;
     const finalQty = customQty ? parseInt(customQty) : defaultLot;
 
-    const confirmMsg = `Execute 9:15 AM Strangle Algo?\n\nIndex: ${indexSymbol}\nSpot: ₹${spotPrice}\nCE Distance: ${ceDistance}% OTM\nPE Distance: ${peDistance}% OTM\nQuantity: ${finalQty}\nCombination Premium: ₹${previewData?.comboPrice || '0.00'}`;
+    const confirmMsg = `Execute Strangle Algo?\n\nIndex: ${indexSymbol}\nSpot: ₹${spotPrice}\nCE Distance: ${ceDistance}% OTM\nPE Distance: ${peDistance}% OTM\nQuantity: ${finalQty}\nCombination Premium: ₹${previewData?.comboPrice || '0.00'}`;
 
     if (!window.confirm(confirmMsg)) return;
 
@@ -73,7 +94,6 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
 
       if (onOrderExecuted) onOrderExecuted();
     } catch (err) {
-      console.error(err);
       setStatus({
         type: "error",
         text: `❌ Execution Failed: ${err.response?.data?.error || err.message}`
@@ -87,7 +107,7 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
     <div className="card" style={{ marginBottom: "20px", border: "1px solid #3b82f6" }}>
       <div className="card-head">
         <h2>⚡ 9:15 AM Live Algo Monitor</h2>
-        <span className="status-badge online">● LIVE PRICING STREAM</span>
+        <span className="status-badge online">● REAL-TIME SPOT STREAM</span>
       </div>
 
       <div className="form-grid">
@@ -112,14 +132,23 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           </div>
         </div>
 
-        {/* Spot Price */}
+        {/* Spot Price with Live Sync Button */}
         <div className="form-row">
-          <label>{indexSymbol} Spot Price</label>
+          <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span>{indexSymbol} Spot Price</span>
+            <button 
+              type="button"
+              onClick={() => fetchLiveSpot(indexSymbol)}
+              style={{ background: "none", border: "none", color: "#3b82f6", cursor: "pointer", fontSize: "0.8rem" }}
+            >
+              {isFetchingSpot ? "↻ Fetching..." : "↻ Sync Live Spot"}
+            </button>
+          </label>
           <input
             type="number"
             value={spotPrice}
             onChange={(e) => setSpotPrice(e.target.value)}
-            placeholder={`e.g. ${indexSymbol === "NIFTY" ? "24500" : "80000"}`}
+            placeholder={isFetchingSpot ? "Fetching live spot..." : "e.g. 24500"}
           />
         </div>
 
@@ -128,7 +157,7 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           <label>CE Distance (% OTM)</label>
           <input
             type="number"
-            step="0.5"
+            step="0.1"
             value={ceDistance}
             onChange={(e) => setCeDistance(e.target.value)}
           />
@@ -139,7 +168,7 @@ export function StrangleAlgoPanel({ onOrderExecuted }) {
           <label>PE Distance (% OTM)</label>
           <input
             type="number"
-            step="0.5"
+            step="0.1"
             value={peDistance}
             onChange={(e) => setPeDistance(e.target.value)}
           />
