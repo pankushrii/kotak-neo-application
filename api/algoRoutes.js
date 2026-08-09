@@ -39,8 +39,7 @@ function parseExpiryFromToken(tokenStr) {
   return new Date(2000 + parseInt(match[3]), months.indexOf(match[2]), parseInt(match[1]));
 }
 
-// 🎯 GET /api/algo/spot-price (Fetch Live NIFTY / SENSEX Spot Value)
-// 🎯 GET /api/algo/spot-price (Fetch Live NIFTY / SENSEX Spot Value)
+// 🎯 GET /api/algo/spot-price (Fetch Live NIFTY / SENSEX Spot Value via Quotes API)
 router.get("/spot-price", async (req, res) => {
   console.log("──────────────────────────────────────────────────");
   console.log("📥 [Spot Price Route] GET /api/algo/spot-price called for symbol:", req.query.symbol);
@@ -54,58 +53,45 @@ router.get("/spot-price", async (req, res) => {
     const cleanSymbol = symbol.toUpperCase();
     const isSensex = cleanSymbol === "SENSEX" || cleanSymbol === "BSX";
 
-    // Kotak Neo Index Spot Tokens
-    // NIFTY 50: nse_cm | Token: 26000 (or nse_idx | Nifty 50)
-    // SENSEX: bse_cm | Token: 1
-    let spotToken = isSensex ? "1" : "26000";
-    let exch = isSensex ? "bse_cm" : "nse_cm";
+    let spotLtp = 0;
 
-    // Check Scrip Master specifically for INDEX instrument types (not OPTIDX or options)
-    const cache = req.app.get("SCRIP_CACHE");
-    if (cache && cache.rows && cache.rows.length) {
-      const idxRow = cache.rows.find(r => {
-        const trd = (r.trdSymbol || "").toUpperCase();
-        const name = (r.name || "").toUpperCase();
-        const seg = (r.exchSeg || "").toLowerCase();
-        
-        // Ensure it's not an Option or Future contract
-        const isNotOption = !trd.endsWith("CE") && !trd.endsWith("PE") && !trd.includes("FUT");
-        
-        if (isSensex) {
-          return isNotOption && (trd === "SENSEX" || trd === "BSX" || seg.includes("bse_cm"));
-        } else {
-          return isNotOption && (trd === "NIFTY 50" || trd === "NIFTY50" || (name === "NIFTY" && seg.includes("nse_cm")));
+    // Kotak Neo Official Quotes POST Payload for Index Spot
+    const quotesPayload = {
+      instrumentTokens: [
+        {
+          instrumentToken: isSensex ? "1" : "26000",
+          exchangeSegment: isSensex ? "bse_cm" : "nse_cm"
         }
-      });
+      ],
+      quoteType: "ltp"
+    };
 
-      if (idxRow && (idxRow.token || idxRow.pSymbol)) {
-        spotToken = idxRow.pSymbol || idxRow.token;
-        exch = idxRow.exchSeg || exch;
-        console.log(`🔎 [Spot Scrip Master Index Hit] Symbol: ${idxRow.trdSymbol} | Token: ${spotToken} | Exch: ${exch}`);
-      }
-    }
+    const quotesUrl = `${cleanBaseUrl}/quotes/v1/quotes`;
+    console.log(`📤 [Spot Price POST Request] ${quotesUrl} -> Payload:`, JSON.stringify(quotesPayload));
 
-    const primaryUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exch}%7C${encodeURIComponent(spotToken)}/ltp`;
-    console.log(`📤 [Spot Price Request] GET ${primaryUrl}`);
-
-    let response = await axios.get(primaryUrl, { headers, timeout: 4000 }).catch(err => {
-      console.warn("⚠️ [Spot Price Primary Failed]:", err.response?.data || err.message);
-      return null;
+    let response = await axios.post(quotesUrl, quotesPayload, { headers, timeout: 5000 }).catch(async (err) => {
+      console.warn("⚠️ [Spot Price POST Failed]:", err.response?.data || err.message);
+      
+      // Fallback to nse_idx / bse_idx segment
+      const fallbackPayload = {
+        instrumentTokens: [
+          {
+            instrumentToken: isSensex ? "SENSEX" : "Nifty 50",
+            exchangeSegment: isSensex ? "bse_idx" : "nse_idx"
+          }
+        ],
+        quoteType: "ltp"
+      };
+      return await axios.post(quotesUrl, fallbackPayload, { headers, timeout: 5000 }).catch(() => null);
     });
-
-    // Fallback: Try Index Segment (nse_idx | Nifty 50)
-    if (!response || !response.data || response.data?.fault) {
-      const altSymbol = isSensex ? "SENSEX" : "Nifty 50";
-      const altUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${isSensex ? "bse_idx" : "nse_idx"}%7C${encodeURIComponent(altSymbol)}/ltp`;
-      console.log(`🔄 [Spot Price Fallback] GET ${altUrl}`);
-      response = await axios.get(altUrl, { headers, timeout: 4000 }).catch(() => null);
-    }
 
     console.log("📥 [Spot Price Raw Response]:", JSON.stringify(response?.data || {}));
 
     const rawData = response?.data;
-    const item = Array.isArray(rawData) ? rawData[0] : (rawData?.data || rawData);
-    const spotLtp = parseFloat(item?.ltp || item?.lastPrice || item?.stkPrc || 0);
+    const itemArray = Array.isArray(rawData) ? rawData : (rawData?.data || rawData?.success || []);
+    const item = Array.isArray(itemArray) ? itemArray[0] : itemArray;
+
+    spotLtp = parseFloat(item?.ltp || item?.lastPrice || item?.stkPrc || item?.close || 0);
 
     console.log(`💰 [Spot Price Parsed] Symbol: ${cleanSymbol} | Spot LTP: ₹${spotLtp}`);
     console.log("──────────────────────────────────────────────────");
