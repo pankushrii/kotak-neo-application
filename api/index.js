@@ -17,7 +17,6 @@ app.use(express.json());
 let SCRIP_CACHE = { updatedAt: 0, rows: [], type: null, meta: { sourceUrl: null, count: 0 } };
 const CACHE_DURATION_MS = 24 * 60 * 60 * 1000;
 
-// Share context across app routes
 app.use((req, res, next) => {
   req.app.set("SCRIP_CACHE", SCRIP_CACHE);
   next();
@@ -52,32 +51,26 @@ function extractStringsDeep(x, out) {
   if (typeof x === "object") { for (const k of Object.keys(x)) extractStringsDeep(x[k], out); }
 }
 
-function findAllFoScripUrls(candidates, baseUrl) {
-  return candidates.filter(u => {
-    const s = String(u).toLowerCase();
-    return s.includes("nse_fo") || s.includes("nfo") || s.includes("bse_fo") || s.includes("bfo") || s.includes("mcx_fo") || s.includes("mfo");
-  }).map(u => {
+// 🐛 DEBUG FIX: Return ALL relevant FO files, not just the first one found!
+function getScripUrlsToDownload(candidates, baseUrl, isOptionChain) {
+  const urls = candidates.filter(Boolean).map(u => {
     const s = String(u).trim();
     return s.startsWith("http") ? s : `${baseUrl.replace(/\/$/, "")}/${s.replace(/^\//, "")}`;
   });
-}
-
-function chooseBestScripFileUrl(candidates, baseUrl, isOptionChain) {
-  const urls = candidates.filter(Boolean).map(u => {
-    const s = String(u).trim();
-    if (s.startsWith("http")) return s;
-    return s.startsWith("/") ? `${baseUrl}${s}` : `${baseUrl}/${s}`;
-  });
 
   if (isOptionChain) {
-    const foFile = urls.find(u => /nse_fo|bse_fo|mcx_fo|nfo|bfo|mfo/i.test(u));
-    if (foFile) return foFile;
+    // Filter for all NSE, BSE, and MCX derivative files
+    const foUrls = urls.filter(u => /nse_fo|bse_fo|mcx_fo|nfo|bfo|mfo/i.test(u));
+    console.log("[DEBUG - URLs] FO Scrip Master URLs selected for download:", foUrls);
+    return foUrls;
   }
-  return urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0];
+  
+  const cmUrl = urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0];
+  console.log("[DEBUG - URLs] CM Scrip Master URL selected:", cmUrl);
+  return [cmUrl];
 }
 
-// 1. Updated Scrip CSV Parser (Now correctly reads Expiry Dates from the CSV)
-function parseScripMasterCsv(csvText, isOptionChain) {
+function parseScripMasterCsv(csvText, isOptionChain, sourceUrl) {
   const lines = csvText.split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) return [];
 
@@ -89,11 +82,13 @@ function parseScripMasterCsv(csvText, isOptionChain) {
   const iPSymbol = header.findIndex(h => /pSymbol/i.test(h));
   const iExp = header.findIndex(h => /pExpiryDate|expDt|expiry_date/i.test(h)); 
 
+  console.log(`[DEBUG - CSV PARSE] Parsing ${sourceUrl}... Total Lines: ${lines.length}`);
+  console.log(`[DEBUG - CSV PARSE] Found Columns: trdSym[${iTrd}], pExchSeg[${iExch}], pExpiryDate[${iExp}]`);
+
   return lines.slice(1).map(line => {
     const cols = line.split(",").map(v => v.replace(/^"|"$/g, "").trim());
     const trdSymbol = cols[iTrd] || "";
     
-    // Check if it's an Option contract (ends in CE or PE)
     const isOption = /CE$|PE$/i.test(trdSymbol);
     if (isOptionChain && !isOption) return null;
 
@@ -104,20 +99,17 @@ function parseScripMasterCsv(csvText, isOptionChain) {
       else detectedExch = "nse_fo";
     }
 
-    const expStr = iExp >= 0 ? cols[iExp] : "";
-
     return {
       trdSymbol,
       name: iName >= 0 ? cols[iName] : trdSymbol,
       exchSeg: detectedExch.toLowerCase(),
       token: iToken >= 0 ? cols[iToken] : "",
       pSymbol: iPSymbol >= 0 ? cols[iPSymbol] : "",
-      expStr // Keep CSV expiry string for accurate date processing
+      expStr: iExp >= 0 ? cols[iExp] : "" 
     };
   }).filter(r => r !== null && r.trdSymbol);
 }
 
-// Helper: Fallback Expiry Parser (if CSV date is missing)
 function parseExpiryFromToken(tokenStr) {
   const match = tokenStr.match(/(\d{2})([A-Z]{3})(\d{2})/);
   if (!match) return new Date(2099, 0, 1);
@@ -127,10 +119,56 @@ function parseExpiryFromToken(tokenStr) {
   return new Date(2000 + parseInt(match[3]), monthIdx, parseInt(match[1]));
 }
 
-// 2. Updated Option Chain Route
+async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false) {
+  const now = Date.now();
+  const targetType = isOptionChain ? "FO" : "CM";
+  
+  if (!force && SCRIP_CACHE.rows.length && SCRIP_CACHE.type === targetType && (now - SCRIP_CACHE.updatedAt < CACHE_DURATION_MS)) {
+    console.log(`[DEBUG - CACHE] Serving from memory cache. Cached rows: ${SCRIP_CACHE.rows.length}`);
+    return SCRIP_CACHE;
+  }
+
+  const baseUrl = session.baseUrl;
+  if (!baseUrl) throw new Error("No baseUrl in session. Login first.");
+  const headers = sessionHeadersOrThrow(session);
+
+  console.log("[DEBUG - SCRIP DL] Fetching master scrip file paths...");
+  const filePathsUrl = `${baseUrl}/script-details/1.0/masterscrip/file-paths`;
+  const filePathsResp = await axios.get(filePathsUrl, { headers });
+  
+  const candidates = [];
+  extractStringsDeep(filePathsResp.data, candidates);
+  
+  const urls = getScripUrlsToDownload(candidates, baseUrl, isOptionChain);
+
+  let allRows = [];
+  for (const url of urls) {
+    try {
+      console.log(`[DEBUG - SCRIP DL] Downloading file: ${url}`);
+      const dl = await axios.get(url, { responseType: "arraybuffer", timeout: 120000 });
+      let bin = Buffer.from(dl.data);
+      let csvText = /\.gz$/i.test(url) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
+      
+      const rows = parseScripMasterCsv(csvText, isOptionChain, url);
+      console.log(`[DEBUG - SCRIP DL] Extracted ${rows.length} valid option records from ${url}`);
+      allRows = [...allRows, ...rows];
+    } catch (err) {
+      console.error(`[ERROR - SCRIP DL] Failed to fetch/parse ${url}:`, err.message);
+    }
+  }
+
+  console.log(`[DEBUG - SCRIP CACHE] Total option contracts cached in memory: ${allRows.length}`);
+  SCRIP_CACHE = { updatedAt: now, rows: allRows, type: targetType, meta: { count: allRows.length } };
+  return SCRIP_CACHE;
+}
+
+// Option Chain Route with full debug logging
 app.get("/api/option-chain", async (req, res) => {
   try {
     const { symbol, spotPrice, exchangeSegment } = req.query;
+    console.log(`\n[DEBUG - API] --- INCOMING OPTION CHAIN REQUEST ---`);
+    console.log(`[DEBUG - API] Symbol: ${symbol}, SpotPrice: ${spotPrice}, Segment: ${exchangeSegment}`);
+
     const session = getSessionFromReq(req);
     const cache = await fetchMasterScripCsvAndCache(false, session, true);
 
@@ -143,37 +181,37 @@ app.get("/api/option-chain", async (req, res) => {
     if (cleanSym === "CRUDEOIL") range = 500;
     if (cleanSym === "SILVERM" || cleanSym === "GOLDM" || cleanSym === "SILVER") range = 8000;
 
+    console.log(`[DEBUG - API] Applied Range filter: ±${range}. Strike window: ${spot - range} to ${spot + range}`);
+
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+
+    let matchCount = 0;
 
     const processed = cache.rows.map((r) => {
       const trdSym = (r.trdSymbol || "").toUpperCase();
 
-      // Ensure contract belongs to selected underlying index/commodity
       const isMatch = trdSym.startsWith(cleanSym) || (cleanSym === "SENSEX" && (trdSym.startsWith("BSX") || trdSym.startsWith("SENSEX")));
       if (!isMatch) return null;
 
-      // Extract Option Type (CE/PE)
       const optType = trdSym.endsWith("CE") ? "CE" : trdSym.endsWith("PE") ? "PE" : null;
       if (!optType) return null;
 
-      // Extract Strike Price
       const strikeMatch = trdSym.match(/(\d+(?:\.\d+)?)(CE|PE)$/);
       if (!strikeMatch) return null;
 
       const strikeValue = parseFloat(strikeMatch[1]);
       if (isNaN(strikeValue) || strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
 
-      // SAFELY parse exact Expiry Date from CSV to prevent Year 2024 vs 2026 bugs
       let expiryDate = new Date(2099, 0, 1);
       if (r.expStr) {
-        // Replace dashes with spaces for native JS date compatibility (e.g. "27-AUG-2026" -> "27 AUG 2026")
         expiryDate = new Date(r.expStr.replace(/-/g, " "));
       }
       if (isNaN(expiryDate.getTime())) {
         expiryDate = parseExpiryFromToken(trdSym);
       }
 
+      matchCount++;
       return { 
         ...r, 
         strike: strikeValue, 
@@ -183,56 +221,23 @@ app.get("/api/option-chain", async (req, res) => {
       };
     }).filter(Boolean);
 
-    // Group by expiry date and return top 3 nearest active expiries
+    console.log(`[DEBUG - API] Contracts matching symbol and strike range: ${matchCount}`);
+
     const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
     const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 3);
+    
+    console.log(`[DEBUG - API] Expiry dates found:`, uniqueTimestamps.map(t => new Date(t).toDateString()));
+
     const finalData = futureRows.filter(r => uniqueTimestamps.includes(r.dateObj.getTime()));
+    console.log(`[DEBUG - API] Returning ${finalData.length} total legs to frontend.\n`);
 
     res.json(finalData);
   } catch (err) { 
-    console.error("Option chain error:", err);
+    console.error("[ERROR - API] Option chain error:", err);
     res.status(500).json({ error: err.message }); 
   }
 });
 
-async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false) {
-  const now = Date.now();
-  const targetType = isOptionChain ? "FO" : "CM";
-  
-  if (!force && SCRIP_CACHE.rows.length && SCRIP_CACHE.type === targetType && (now - SCRIP_CACHE.updatedAt < CACHE_DURATION_MS)) {
-    return SCRIP_CACHE;
-  }
-
-  const baseUrl = session.baseUrl;
-  if (!baseUrl) throw new Error("No baseUrl in session. Login first.");
-  const headers = sessionHeadersOrThrow(session);
-
-  const filePathsUrl = `${baseUrl}/script-details/1.0/masterscrip/file-paths`;
-  const filePathsResp = await axios.get(filePathsUrl, { headers });
-  
-  const candidates = [];
-  extractStringsDeep(filePathsResp.data, candidates);
-  
-  const urls = isOptionChain ? findAllFoScripUrls(candidates, baseUrl) : [chooseBestScripFileUrl(candidates, baseUrl, false)];
-
-  let allRows = [];
-  for (const url of urls) {
-    try {
-      const dl = await axios.get(url, { responseType: "arraybuffer", timeout: 120000 });
-      let bin = Buffer.from(dl.data);
-      let csvText = /\.gz$/i.test(url) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
-      const rows = parseScripMasterCsv(csvText, isOptionChain);
-      allRows = [...allRows, ...rows];
-    } catch (err) {
-      console.error(`⚠️ Failed to fetch ${url}:`, err.message);
-    }
-  }
-
-  SCRIP_CACHE = { updatedAt: now, rows: allRows, type: targetType, meta: { count: allRows.length } };
-  return SCRIP_CACHE;
-}
-
-// MOUNT ALGO ROUTES
 app.use("/api/algo", algoRoutes);
 
 app.get("/api/auth/accounts", (req, res) => {
@@ -309,9 +314,7 @@ app.get("/api/get-ltp", async (req, res) => {
     const session = getSessionFromReq(req);
     const headers = sessionHeadersOrThrow(session);
 
-    if (!pSymbol) {
-      return res.status(400).json({ error: "pSymbol query parameter is required" });
-    }
+    if (!pSymbol) return res.status(400).json({ error: "pSymbol is required" });
 
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
     const fullUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exchange}|${pSymbol}/ltp`;
@@ -326,7 +329,6 @@ app.get("/api/positions", async (req, res) => {
     if (!session.sessionToken) return res.status(401).json({ error: "Unauthorized" });
 
     const config = apiConfigs[session.accountId] || apiConfigs['1'];
-    
     const headers = {
       "Accept": "application/json",
       "Auth": session.sessionToken,
@@ -351,7 +353,6 @@ app.get("/api/orders", async (req, res) => {
     }
 
     const config = apiConfigs[session.accountId] || apiConfigs['1'];
-    
     const headers = {
       "Accept": "application/json",
       "Auth": session.sessionToken,
@@ -367,9 +368,7 @@ app.get("/api/orders", async (req, res) => {
     
     res.json(orders);
   } catch (err) { 
-    if (err.response) {
-      return res.status(err.response.status).json(err.response.data);
-    }
+    if (err.response) return res.status(err.response.status).json(err.response.data);
     res.status(500).json({ error: err.message }); 
   }
 });
