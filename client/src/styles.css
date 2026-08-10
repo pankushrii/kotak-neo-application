@@ -276,3 +276,59 @@ input, select {
 @media (min-width: 1024px) {
   .mobile-basket-bar { display: none; } /* Hide floating bar on desktop */
 }
+
+/* ==========================================================================
+   LOGIN PAGE STYLING
+   ========================================================================== */
+.login-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 75vh;
+  padding: 16px;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 480px;
+  padding: 28px;
+  background: var(--bg-card) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--shadow-card) !important;
+}
+
+.account-selector {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.account-card {
+  flex: 1;
+  position: relative;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  padding: 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.2s ease;
+}
+
+.account-card.active {
+  border-color: var(--brand-blue);
+  background: rgba(59, 130, 246, 0.15);
+}
+
+.account-ucc {
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.account-mobile {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
