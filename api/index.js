@@ -51,7 +51,6 @@ function extractStringsDeep(x, out) {
   if (typeof x === "object") { for (const k of Object.keys(x)) extractStringsDeep(x[k], out); }
 }
 
-// 🐛 DEBUG FIX: Return ALL relevant FO files, not just the first one found!
 function getScripUrlsToDownload(candidates, baseUrl, isOptionChain) {
   const urls = candidates.filter(Boolean).map(u => {
     const s = String(u).trim();
@@ -59,37 +58,49 @@ function getScripUrlsToDownload(candidates, baseUrl, isOptionChain) {
   });
 
   if (isOptionChain) {
-    // Filter for all NSE, BSE, and MCX derivative files
     const foUrls = urls.filter(u => /nse_fo|bse_fo|mcx_fo|nfo|bfo|mfo/i.test(u));
-    console.log("[DEBUG - URLs] FO Scrip Master URLs selected for download:", foUrls);
+    console.log("[DEBUG - URLs] FO Scrip Master URLs selected:", foUrls);
     return foUrls;
   }
   
   const cmUrl = urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0];
-  console.log("[DEBUG - URLs] CM Scrip Master URL selected:", cmUrl);
   return [cmUrl];
 }
 
+// 1. UPDATED PARSER: Cleans stray semicolons and captures pInstType
 function parseScripMasterCsv(csvText, isOptionChain, sourceUrl) {
   const lines = csvText.split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) return [];
 
-  const header = lines[0].split(",").map(h => h.replace(/^"|"$/g, "").trim());
+  // FIX: Strip quotes AND stray semicolons (e.g. "dStrikePrice;")
+  const header = lines[0].split(",").map(h => h.replace(/["';]/g, "").trim());
+  
   const iTrd = header.findIndex(h => /trdSym|pTrdSymbol|trading_symbol/i.test(h));
   const iName = header.findIndex(h => /pSymbolName|name|pDesc/i.test(h));
   const iToken = header.findIndex(h => /pScripRefKey|token/i.test(h));
   const iExch = header.findIndex(h => /pExchSeg/i.test(h));
   const iPSymbol = header.findIndex(h => /pSymbol/i.test(h));
   const iExp = header.findIndex(h => /pExpiryDate|expDt|expiry_date/i.test(h)); 
+  const iStrike = header.findIndex(h => /pStrikePrice|stkPrc|strike|dStrikePrice/i.test(h)); 
+  const iOptTp = header.findIndex(h => /pOptionType|optTp|option_type/i.test(h)); 
+  const iInst = header.findIndex(h => /pInstType|instrument_type/i.test(h)); 
 
-  console.log(`[DEBUG - CSV PARSE] Parsing ${sourceUrl}... Total Lines: ${lines.length}`);
-  console.log(`[DEBUG - CSV PARSE] Found Columns: trdSym[${iTrd}], pExchSeg[${iExch}], pExpiryDate[${iExp}]`);
+  console.log(`[DEBUG - CSV] ${sourceUrl} Headers -> TrdSym[${iTrd}], Expiry[${iExp}], Strike[${iStrike}], OptTp[${iOptTp}], InstTp[${iInst}]`);
 
   return lines.slice(1).map(line => {
     const cols = line.split(",").map(v => v.replace(/^"|"$/g, "").trim());
     const trdSymbol = cols[iTrd] || "";
+    const instType = iInst >= 0 ? cols[iInst].toUpperCase() : "";
     
-    const isOption = /CE$|PE$/i.test(trdSymbol);
+    // Check Option Type explicitly
+    let optType = iOptTp >= 0 ? cols[iOptTp].toUpperCase() : "";
+    if (!optType) {
+      if (/CE\s*$/i.test(trdSymbol)) optType = "CE";
+      else if (/PE\s*$/i.test(trdSymbol)) optType = "PE";
+    }
+
+    // Is this an option contract? (Must be OPTIDX, OPTFUT, OPTCOM, or end in CE/PE)
+    const isOption = optType === "CE" || optType === "PE" || /OPT/i.test(instType);
     if (isOptionChain && !isOption) return null;
 
     let detectedExch = iExch >= 0 ? cols[iExch] : "";
@@ -105,7 +116,10 @@ function parseScripMasterCsv(csvText, isOptionChain, sourceUrl) {
       exchSeg: detectedExch.toLowerCase(),
       token: iToken >= 0 ? cols[iToken] : "",
       pSymbol: iPSymbol >= 0 ? cols[iPSymbol] : "",
-      expStr: iExp >= 0 ? cols[iExp] : "" 
+      expStr: iExp >= 0 ? cols[iExp] : "",
+      csvStrike: iStrike >= 0 ? cols[iStrike] : null,
+      optType,
+      instType
     };
   }).filter(r => r !== null && r.trdSymbol);
 }
@@ -124,7 +138,6 @@ async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false
   const targetType = isOptionChain ? "FO" : "CM";
   
   if (!force && SCRIP_CACHE.rows.length && SCRIP_CACHE.type === targetType && (now - SCRIP_CACHE.updatedAt < CACHE_DURATION_MS)) {
-    console.log(`[DEBUG - CACHE] Serving from memory cache. Cached rows: ${SCRIP_CACHE.rows.length}`);
     return SCRIP_CACHE;
   }
 
@@ -132,42 +145,37 @@ async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false
   if (!baseUrl) throw new Error("No baseUrl in session. Login first.");
   const headers = sessionHeadersOrThrow(session);
 
-  console.log("[DEBUG - SCRIP DL] Fetching master scrip file paths...");
   const filePathsUrl = `${baseUrl}/script-details/1.0/masterscrip/file-paths`;
   const filePathsResp = await axios.get(filePathsUrl, { headers });
   
   const candidates = [];
   extractStringsDeep(filePathsResp.data, candidates);
-  
   const urls = getScripUrlsToDownload(candidates, baseUrl, isOptionChain);
 
   let allRows = [];
   for (const url of urls) {
     try {
-      console.log(`[DEBUG - SCRIP DL] Downloading file: ${url}`);
       const dl = await axios.get(url, { responseType: "arraybuffer", timeout: 120000 });
       let bin = Buffer.from(dl.data);
       let csvText = /\.gz$/i.test(url) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
       
       const rows = parseScripMasterCsv(csvText, isOptionChain, url);
-      console.log(`[DEBUG - SCRIP DL] Extracted ${rows.length} valid option records from ${url}`);
       allRows = [...allRows, ...rows];
     } catch (err) {
       console.error(`[ERROR - SCRIP DL] Failed to fetch/parse ${url}:`, err.message);
     }
   }
 
-  console.log(`[DEBUG - SCRIP CACHE] Total option contracts cached in memory: ${allRows.length}`);
   SCRIP_CACHE = { updatedAt: now, rows: allRows, type: targetType, meta: { count: allRows.length } };
   return SCRIP_CACHE;
 }
 
-// Option Chain Route with full debug logging
+// Option Chain Route
 app.get("/api/option-chain", async (req, res) => {
   try {
     const { symbol, spotPrice, exchangeSegment } = req.query;
     console.log(`\n[DEBUG - API] --- INCOMING OPTION CHAIN REQUEST ---`);
-    console.log(`[DEBUG - API] Symbol: ${symbol}, SpotPrice: ${spotPrice}, Segment: ${exchangeSegment}`);
+    console.log(`[DEBUG - API] Symbol: ${symbol}, SpotPrice: ${spotPrice}`);
 
     const session = getSessionFromReq(req);
     const cache = await fetchMasterScripCsvAndCache(false, session, true);
@@ -181,31 +189,58 @@ app.get("/api/option-chain", async (req, res) => {
     if (cleanSym === "CRUDEOIL") range = 500;
     if (cleanSym === "SILVERM" || cleanSym === "GOLDM" || cleanSym === "SILVER") range = 8000;
 
-    console.log(`[DEBUG - API] Applied Range filter: ±${range}. Strike window: ${spot - range} to ${spot + range}`);
+    // --- DEEP DUMP LOGGING: Show us exactly what MCX Options look like! ---
+    const allSymbolMatches = cache.rows.filter(r => (r.trdSymbol || "").toUpperCase().includes(cleanSym));
+    if (allSymbolMatches.length > 0) {
+      console.log(`[DEBUG - API DUMP] Found ${allSymbolMatches.length} total rows for ${cleanSym}.`);
+      console.log(`[DEBUG - API DUMP] First 3 Raw Rows:`, JSON.stringify(allSymbolMatches.slice(0, 3), null, 2));
+    } else {
+      console.log(`[DEBUG - API DUMP] WARNING: Zero rows found containing the string "${cleanSym}" in trdSymbol!`);
+    }
+    // -----------------------------------------------------------------------
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-
     let matchCount = 0;
 
     const processed = cache.rows.map((r) => {
       const trdSym = (r.trdSymbol || "").toUpperCase();
 
-      const isMatch = trdSym.startsWith(cleanSym) || (cleanSym === "SENSEX" && (trdSym.startsWith("BSX") || trdSym.startsWith("SENSEX")));
+      // 1. Match symbol
+      const isMatch = trdSym.includes(cleanSym) || (cleanSym === "SENSEX" && trdSym.includes("BSX"));
       if (!isMatch) return null;
 
-      const optType = trdSym.endsWith("CE") ? "CE" : trdSym.endsWith("PE") ? "PE" : null;
-      if (!optType) return null;
+      // 2. Validate Option Type (CE or PE)
+      let optType = r.optType;
+      if (!optType) {
+        if (trdSym.endsWith("CE")) optType = "CE";
+        else if (trdSym.endsWith("PE")) optType = "PE";
+      }
+      if (optType !== "CE" && optType !== "PE") return null;
 
-      const strikeMatch = trdSym.match(/(\d+(?:\.\d+)?)(CE|PE)$/);
-      if (!strikeMatch) return null;
+      // 3. Forgiving Strike Price Extraction
+      let strikeValue = null;
+      if (r.csvStrike) {
+        let val = parseFloat(r.csvStrike);
+        // Correct Kotak's Paise formatting if needed (e.g. 620000 -> 6200)
+        if (val > spot * 10) val = val / 100; 
+        strikeValue = val;
+      } 
+      
+      // Regex fallback if CSV column is still empty
+      if (!strikeValue || isNaN(strikeValue)) {
+        const strikeMatch = trdSym.match(/(\d+(?:\.\d+)?)\s*(?:CE|PE)$/i);
+        if (strikeMatch) strikeValue = parseFloat(strikeMatch[1]);
+      }
 
-      const strikeValue = parseFloat(strikeMatch[1]);
-      if (isNaN(strikeValue) || strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
+      // 4. Validate Strike Range
+      const inRange = strikeValue && strikeValue >= (spot - range) && strikeValue <= (spot + range);
+      if (!inRange) return null;
 
+      // 5. Safe Date Parsing
       let expiryDate = new Date(2099, 0, 1);
       if (r.expStr) {
-        expiryDate = new Date(r.expStr.replace(/-/g, " "));
+        expiryDate = new Date(r.expStr.replace(/-/g, " ")); // "19-AUG-2026" -> "19 AUG 2026"
       }
       if (isNaN(expiryDate.getTime())) {
         expiryDate = parseExpiryFromToken(trdSym);
@@ -221,16 +256,12 @@ app.get("/api/option-chain", async (req, res) => {
       };
     }).filter(Boolean);
 
-    console.log(`[DEBUG - API] Contracts matching symbol and strike range: ${matchCount}`);
+    console.log(`[DEBUG - API] Total Contracts matching strike range: ${matchCount}`);
 
     const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
     const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 3);
     
-    console.log(`[DEBUG - API] Expiry dates found:`, uniqueTimestamps.map(t => new Date(t).toDateString()));
-
     const finalData = futureRows.filter(r => uniqueTimestamps.includes(r.dateObj.getTime()));
-    console.log(`[DEBUG - API] Returning ${finalData.length} total legs to frontend.\n`);
-
     res.json(finalData);
   } catch (err) { 
     console.error("[ERROR - API] Option chain error:", err);
@@ -251,9 +282,7 @@ app.get("/api/auth/accounts", (req, res) => {
       };
     });
     res.json(accounts);
-  } catch (err) {
-    res.status(500).json({ error: "Failed to load account configs." });
-  }
+  } catch (err) { res.status(500).json({ error: "Failed to load account configs." }); }
 });
 
 app.post("/api/auth/login", async (req, res) => {
@@ -270,9 +299,7 @@ app.post("/api/auth/login", async (req, res) => {
     res.cookie("accountId", accountId, opt);
     
     res.json({ success: true });
-  } catch (err) { 
-    res.status(401).json({ error: err.message }); 
-  }
+  } catch (err) { res.status(401).json({ error: err.message }); }
 });
 
 app.post("/api/auth/logout", (req, res) => {
@@ -313,9 +340,7 @@ app.get("/api/get-ltp", async (req, res) => {
     const { pSymbol, exchange = "nse_fo" } = req.query;
     const session = getSessionFromReq(req);
     const headers = sessionHeadersOrThrow(session);
-
     if (!pSymbol) return res.status(400).json({ error: "pSymbol is required" });
-
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
     const fullUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${exchange}|${pSymbol}/ltp`;
     const response = await axios.get(fullUrl, { headers });
@@ -327,18 +352,10 @@ app.get("/api/positions", async (req, res) => {
   try {
     const session = getSessionFromReq(req);
     if (!session.sessionToken) return res.status(401).json({ error: "Unauthorized" });
-
     const config = apiConfigs[session.accountId] || apiConfigs['1'];
-    const headers = {
-      "Accept": "application/json",
-      "Auth": session.sessionToken,
-      "Sid": session.sessionSid || "", 
-      "neo-fin-key": config.neoFinKey
-    };
-    
+    const headers = { "Accept": "application/json", "Auth": session.sessionToken, "Sid": session.sessionSid || "", "neo-fin-key": config.neoFinKey };
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
     const url = `${cleanBaseUrl}/quick/user/positions`;
-    
     const response = await axios.get(url, { headers });
     const positions = response.data?.data || response.data?.success || (Array.isArray(response.data) ? response.data : []);
     res.json(positions);
@@ -348,24 +365,13 @@ app.get("/api/positions", async (req, res) => {
 app.get("/api/orders", async (req, res) => {
   try {
     const session = getSessionFromReq(req);
-    if (!session.sessionToken || !session.baseUrl) {
-      return res.status(401).json({ error: "Unauthorized. Please login again." });
-    }
-
+    if (!session.sessionToken || !session.baseUrl) return res.status(401).json({ error: "Unauthorized. Please login again." });
     const config = apiConfigs[session.accountId] || apiConfigs['1'];
-    const headers = {
-      "Accept": "application/json",
-      "Auth": session.sessionToken,
-      "Sid": session.sessionSid || "", 
-      "neo-fin-key": config.neoFinKey
-    };
-    
+    const headers = { "Accept": "application/json", "Auth": session.sessionToken, "Sid": session.sessionSid || "", "neo-fin-key": config.neoFinKey };
     const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
     const url = `${cleanBaseUrl}/quick/user/orders`;
-    
     const response = await axios.get(url, { headers });
     const orders = response.data?.data || response.data?.success || (Array.isArray(response.data) ? response.data : []);
-    
     res.json(orders);
   } catch (err) { 
     if (err.response) return res.status(err.response.status).json(err.response.data);
