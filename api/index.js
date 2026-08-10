@@ -63,7 +63,7 @@ function getScripUrlsToDownload(candidates, baseUrl, isOptionChain) {
   return [urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0]];
 }
 
-// 🟢 FIX 1: Safe CSV Splitter (ignores commas inside quotes)
+// Safe CSV Splitter (Ignores commas inside quotes)
 function splitCsvLine(line) {
   let result = [];
   let current = '';
@@ -87,7 +87,6 @@ function parseScripMasterCsv(csvText, isOptionChain, sourceUrl) {
   const lines = csvText.split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) return [];
 
-  // Parse header securely and strip stray semi-colons
   const header = splitCsvLine(lines[0]).map(h => h.replace(/;/g, "").trim());
   
   const iTrd = header.findIndex(h => /trdSym|pTrdSymbol|trading_symbol/i.test(h));
@@ -180,7 +179,7 @@ async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false
   return SCRIP_CACHE;
 }
 
-// 🟢 Option Chain Endpoint with Fixed Matchers
+// 🎯 OPTION CHAIN ROUTE
 app.get("/api/option-chain", async (req, res) => {
   try {
     const { symbol, spotPrice, exchangeSegment } = req.query;
@@ -190,10 +189,10 @@ app.get("/api/option-chain", async (req, res) => {
     const spot = parseFloat(spotPrice);
     const cleanSym = (symbol || "NIFTY").toUpperCase();
     
-    let range = 1500;
-    if (cleanSym === "SENSEX") range = 4000;
-    if (cleanSym === "CRUDEOIL") range = 500;
-    if (cleanSym === "SILVERM" || cleanSym === "GOLDM" || cleanSym === "SILVER") range = 8000;
+    let range = 2000;
+    if (cleanSym === "SENSEX") range = 5000;
+    if (cleanSym === "CRUDEOIL") range = 600;
+    if (cleanSym === "SILVERM" || cleanSym === "GOLDM" || cleanSym === "SILVER") range = 10000;
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -201,20 +200,23 @@ app.get("/api/option-chain", async (req, res) => {
     const processed = cache.rows.map((r) => {
       const trdSym = (r.trdSymbol || "").toUpperCase();
 
-      // FIX 2: Strict Matcher to prevent NIFTYIT from rendering inside NIFTY
-      const isStrictMatch = new RegExp("^" + cleanSym + "\\d{2}", "i").test(trdSym) || (cleanSym === "SENSEX" && /^BSX\d{2}/i.test(trdSym));
-      if (!isStrictMatch) return null;
+      // Check symbol match
+      const isMatch = trdSym.includes(cleanSym) || (cleanSym === "SENSEX" && trdSym.includes("BSX"));
+      if (!isMatch) return null;
 
       let optType = r.optType;
       if (optType !== "CE" && optType !== "PE") return null;
 
-      // Extract Strike safely
+      // Extract Strike safely (Handles scientific notation like '7.6e+06')
       let strikeValue = null;
-      if (r.csvStrike) {
-        let val = parseFloat(r.csvStrike);
-        if (val > spot * 10) val = val / 100; // Correct Kotak paise formatting
-        strikeValue = val;
+      if (r.csvStrike !== null && r.csvStrike !== undefined) {
+        let val = Number(r.csvStrike); // Automatically converts '7.6e+06' -> 7600000
+        if (!isNaN(val) && val > 0) {
+          if (val > spot * 10) val = val / 100; // Paise to Rupees
+          strikeValue = val;
+        }
       } 
+
       if (!strikeValue || isNaN(strikeValue)) {
         const strikeMatch = trdSym.match(/(\d+(?:\.\d+)?)\s*(?:CE|PE)$/i);
         if (strikeMatch) strikeValue = parseFloat(strikeMatch[1]);
@@ -222,14 +224,15 @@ app.get("/api/option-chain", async (req, res) => {
 
       if (!strikeValue || strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
 
-      // FIX 3: Safe Epoch Timestamp vs Date String parser
+      // Safe Epoch Timestamp vs Date String parser
       let expiryDate = new Date(2099, 0, 1);
       if (r.expStr) {
-        const isEpoch = !isNaN(r.expStr) && Number(r.expStr) > 100000000; // e.g. 1787011199
-        if (isEpoch) {
-          expiryDate = new Date(Number(r.expStr) * 1000);
+        const numExp = Number(r.expStr);
+        if (!isNaN(numExp) && numExp > 100000000) {
+          // Convert seconds epoch to JS Date
+          expiryDate = new Date(numExp * 1000);
         } else {
-          expiryDate = new Date(r.expStr.replace(/-/g, " ")); // "11-AUG-2026"
+          expiryDate = new Date(r.expStr.replace(/-/g, " "));
         }
       }
       if (isNaN(expiryDate.getTime())) {
@@ -245,11 +248,22 @@ app.get("/api/option-chain", async (req, res) => {
       };
     }).filter(Boolean);
 
-    // Filter, sort by date, and grab the first 3 active expiries
+    // Filter expiries starting from today, sort by date
     const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
     const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 3);
     
-    const finalData = futureRows.filter(r => uniqueTimestamps.includes(r.dateObj.getTime()));
+    // Pick closest 15 ATM strikes per expiry tab
+    let finalData = [];
+    uniqueTimestamps.forEach(ts => {
+      const legsForExpiry = futureRows.filter(r => r.dateObj.getTime() === ts);
+      const uniqueStrikes = [...new Set(legsForExpiry.map(r => r.strike))];
+      
+      // Sort strikes by proximity to current spot price
+      const closestStrikes = uniqueStrikes.sort((a, b) => Math.abs(a - spot) - Math.abs(b - spot)).slice(0, 15);
+      
+      finalData.push(...legsForExpiry.filter(r => closestStrikes.includes(r.strike)));
+    });
+
     res.json(finalData);
   } catch (err) { 
     res.status(500).json({ error: err.message }); 
