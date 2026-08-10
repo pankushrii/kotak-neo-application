@@ -14,11 +14,8 @@ app.use(cookieParser());
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 
-let SCRIP_CACHE = { updatedAt: 0, rows: [], type: null, meta: { sourceUrl: null, count: 0 } };
-const CACHE_DURATION_MS = 24 * 60 * 60 * 1000;
-
+// Share context across app routes
 app.use((req, res, next) => {
-  req.app.set("SCRIP_CACHE", SCRIP_CACHE);
   next();
 });
 
@@ -83,7 +80,7 @@ function splitCsvLine(line) {
   return result;
 }
 
-function parseScripMasterCsv(csvText, isOptionChain, sourceUrl) {
+function parseScripMasterCsv(csvText, isOptionChain) {
   const lines = csvText.split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) return [];
 
@@ -143,14 +140,7 @@ function parseExpiryFromToken(tokenStr) {
   return new Date(2000 + parseInt(match[3]), monthIdx, parseInt(match[1]));
 }
 
-async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false) {
-  const now = Date.now();
-  const targetType = isOptionChain ? "FO" : "CM";
-  
-  if (!force && SCRIP_CACHE.rows.length && SCRIP_CACHE.type === targetType && (now - SCRIP_CACHE.updatedAt < CACHE_DURATION_MS)) {
-    return SCRIP_CACHE;
-  }
-
+async function fetchMasterScripFresh(session, isOptionChain = false) {
   const baseUrl = session.baseUrl;
   if (!baseUrl) throw new Error("No baseUrl in session. Login first.");
   const headers = sessionHeadersOrThrow(session);
@@ -168,23 +158,24 @@ async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false
       const dl = await axios.get(url, { responseType: "arraybuffer", timeout: 120000 });
       let bin = Buffer.from(dl.data);
       let csvText = /\.gz$/i.test(url) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
-      const rows = parseScripMasterCsv(csvText, isOptionChain, url);
+      const rows = parseScripMasterCsv(csvText, isOptionChain);
       allRows = [...allRows, ...rows];
     } catch (err) {
       console.error(`[ERROR - SCRIP DL] Failed to fetch/parse ${url}:`, err.message);
     }
   }
 
-  SCRIP_CACHE = { updatedAt: now, rows: allRows, type: targetType, meta: { count: allRows.length } };
-  return SCRIP_CACHE;
+  return allRows;
 }
 
-// 🎯 OPTION CHAIN ROUTE
+// 🎯 OPTION CHAIN ROUTE (CACHE DISABLED)
 app.get("/api/option-chain", async (req, res) => {
   try {
     const { symbol, spotPrice, exchangeSegment } = req.query;
     const session = getSessionFromReq(req);
-    const cache = await fetchMasterScripCsvAndCache(false, session, true);
+    
+    // 🛑 FORCE FRESH DOWNLOAD ON EVERY REQUEST (NO CACHE)
+    const rows = await fetchMasterScripFresh(session, true);
 
     const spot = parseFloat(spotPrice);
     const cleanSym = (symbol || "NIFTY").toUpperCase();
@@ -197,7 +188,7 @@ app.get("/api/option-chain", async (req, res) => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const processed = cache.rows.map((r) => {
+    const processed = rows.map((r) => {
       const trdSym = (r.trdSymbol || "").toUpperCase();
 
       // Flexible symbol matching (supports weeklies and monthlies without grabbing NIFTYIT)
@@ -318,8 +309,8 @@ app.get("/api/symbols", async (req, res) => {
   try {
     const q = (req.query.q || "").toUpperCase();
     const session = getSessionFromReq(req);
-    const cache = await fetchMasterScripCsvAndCache(false, session, false);
-    const matches = cache.rows.filter(r => r.trdSymbol.toUpperCase().includes(q)).slice(0, 15);
+    const rows = await fetchMasterScripFresh(session, false);
+    const matches = rows.filter(r => r.trdSymbol.toUpperCase().includes(q)).slice(0, 15);
     res.json(matches);
   } catch (err) { res.status(401).json({ error: err.message }); }
 });
