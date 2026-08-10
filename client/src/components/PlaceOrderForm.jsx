@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { ApiClient } from "../apiClient";
 
 export function PlaceOrderForm({ onOrderPlaced }) {
-  const [exchangeType, setExchangeType] = useState("mcx_fo"); // Lowercase for Kotak API
+  const [exchangeType, setExchangeType] = useState("mcx_fo"); // Lowercase for Kotak API ("mcx_fo", "nse_fo", "bse_fo")
   const [optionIndex, setOptionIndex] = useState("CRUDEOIL");
   const [spotPrice, setSpotPrice] = useState(6200);
   const [isFetchingSpot, setIsFetchingSpot] = useState(false);
@@ -110,12 +110,13 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
 
     const legId = Date.now().toString() + Math.random().toString(36).substring(2, 5);
+    const segment = (contract.exchSeg || exchangeType).toLowerCase();
 
     const newLeg = {
       id: legId,
       trading_symbol: contract.trdSymbol,
       pSymbol: contract.pSymbol,
-      exchSeg: exchangeType,
+      exchSeg: segment,
       strike: contract.strike,
       type: contract.type,
       side: defaultSide,
@@ -132,7 +133,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     // Fetch Live Price for Selected Contract
     if (contract.pSymbol) {
       try {
-        const res = await ApiClient.getPrice(contract.pSymbol, exchangeType);
+        const res = await ApiClient.getPrice(contract.pSymbol, segment);
         const fetchedLtp = res?.success?.[0]?.ltp || res?.data?.[0]?.ltp || res?.[0]?.ltp;
         if (fetchedLtp) {
           setBasket(prev => prev.map(item => item.id === legId ? { ...item, ltp: fetchedLtp, price: item.price || fetchedLtp } : item));
