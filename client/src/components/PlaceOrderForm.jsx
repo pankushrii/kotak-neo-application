@@ -2,11 +2,11 @@ import React, { useEffect, useState, useRef } from "react";
 import { ApiClient } from "../apiClient";
 
 export function PlaceOrderForm({ onOrderPlaced }) {
-  const [exchangeType, setExchangeType] = useState("NSE_FO"); // "NSE_FO", "BSE_FO", or "MCX_FO"
-  const [optionIndex, setOptionIndex] = useState("NIFTY");
-  const [spotPrice, setSpotPrice] = useState("");
+  const [exchangeType, setExchangeType] = useState("mcx_fo"); // Lowercase for Kotak API
+  const [optionIndex, setOptionIndex] = useState("CRUDEOIL");
+  const [spotPrice, setSpotPrice] = useState(6200);
   const [isFetchingSpot, setIsFetchingSpot] = useState(false);
-  const [lotSize, setLotSize] = useState(65);
+  const [lotSize, setLotSize] = useState(100);
   const [chainData, setChainData] = useState([]);
   const [activeExpiry, setActiveExpiry] = useState(null); 
   const [message, setMessage] = useState({ text: "", type: "" }); 
@@ -17,38 +17,38 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
   const atmRowRef = useRef(null);
 
-  // Handle Instrument Selection and Set Specific Lot Sizes
+  // Handle Instrument Switch & Apply Appropriate Default Price Ranges / Lot Sizes
   const handleInstrumentChange = (symbol) => {
     setOptionIndex(symbol);
     
     if (symbol === "CRUDEOIL") {
-      setExchangeType("MCX_FO");
+      setExchangeType("mcx_fo");
       setLotSize(100); // 1 Lot = 100 Barrels
       setSpotPrice(6200); 
     } else if (symbol === "SILVERM") {
-      setExchangeType("MCX_FO");
+      setExchangeType("mcx_fo");
       setLotSize(5); // 1 Lot = 5 Kg
       setSpotPrice(85000);
     } else if (symbol === "GOLDM") {
-      setExchangeType("MCX_FO");
+      setExchangeType("mcx_fo");
       setLotSize(10); // 1 Lot = 10 Grams
       setSpotPrice(72000);
     } else if (symbol === "BANKNIFTY") {
-      setExchangeType("NSE_FO");
+      setExchangeType("nse_fo");
       setLotSize(30);
       setSpotPrice(50000);
     } else if (symbol === "SENSEX") {
-      setExchangeType("BSE_FO");
+      setExchangeType("bse_fo");
       setLotSize(20);
       setSpotPrice(75000);
     } else {
-      setExchangeType("NSE_FO");
+      setExchangeType("nse_fo");
       setLotSize(65);
       setSpotPrice(24500);
     }
   };
 
-  // 1. Fetch Real-Time Spot / Futures Price
+  // 1. Fetch Real-time Spot or Futures Price
   const fetchRealTimeSpot = async (sym) => {
     setIsFetchingSpot(true);
     try {
@@ -68,12 +68,13 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     fetchRealTimeSpot(optionIndex); 
   }, [optionIndex]);
 
-  // 2. Fetch Option & Commodity Chain Data
+  // 2. Fetch Option / Commodity Chain Data
   useEffect(() => {
-    if (!spotPrice) return;
+    if (!spotPrice || spotPrice <= 0) return;
     const fetchChain = async () => {
       try {
-        const data = await ApiClient.getOptionChain(optionIndex, spotPrice, exchangeType);
+        const seg = exchangeType.toLowerCase();
+        const data = await ApiClient.getOptionChain(optionIndex, spotPrice, seg);
         setChainData(data || []);
       } catch (err) { 
         setMessage({ text: "Failed to load option chain.", type: "error" }); 
@@ -98,7 +99,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   }, [chainData, activeExpiry, spotPrice]);
 
-  // Handle Contract Multi-selection from Chain
+  // Handle Multi-selection from Chain directly into Basket
   const handleChainClick = async (contract, defaultSide = "BUY") => {
     if (!contract) return;
 
@@ -114,7 +115,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
       id: legId,
       trading_symbol: contract.trdSymbol,
       pSymbol: contract.pSymbol,
-      exchSeg: exchangeType === "MCX_FO" ? "mcx_fo" : (contract.exchSeg || "nse_fo"),
+      exchSeg: exchangeType,
       strike: contract.strike,
       type: contract.type,
       side: defaultSide,
@@ -131,8 +132,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     // Fetch Live Price for Selected Contract
     if (contract.pSymbol) {
       try {
-        const targetSeg = exchangeType === "MCX_FO" ? "mcx_fo" : "nse_fo";
-        const res = await ApiClient.getPrice(contract.pSymbol, targetSeg);
+        const res = await ApiClient.getPrice(contract.pSymbol, exchangeType);
         const fetchedLtp = res?.success?.[0]?.ltp || res?.data?.[0]?.ltp || res?.[0]?.ltp;
         if (fetchedLtp) {
           setBasket(prev => prev.map(item => item.id === legId ? { ...item, ltp: fetchedLtp, price: item.price || fetchedLtp } : item));
@@ -236,7 +236,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
       <div className="card">
         <div className="card-head">
           <h2>Option & Commodity Chain</h2>
-          <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Segment: {exchangeType}</span>
+          <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Segment: {exchangeType.toUpperCase()}</span>
         </div>
 
         <div className="form-grid">
@@ -245,15 +245,15 @@ export function PlaceOrderForm({ onOrderPlaced }) {
             <div className="form-row" style={{ flex: 1.3 }}>
               <label>Underlying Instrument</label>
               <select value={optionIndex} onChange={(e) => handleInstrumentChange(e.target.value)}>
-                <optgroup label="NSE / BSE Equity Indices">
-                  <option value="NIFTY">NIFTY 50</option>
-                  <option value="BANKNIFTY">BANKNIFTY</option>
-                  <option value="SENSEX">SENSEX (BSE)</option>
-                </optgroup>
                 <optgroup label="MCX Commodities 🛢️">
                   <option value="CRUDEOIL">CRUDE OIL (100 BBL)</option>
                   <option value="SILVERM">SILVERM (5 Kg)</option>
                   <option value="GOLDM">GOLDM (10 Gm)</option>
+                </optgroup>
+                <optgroup label="NSE / BSE Equity Indices">
+                  <option value="NIFTY">NIFTY 50</option>
+                  <option value="BANKNIFTY">BANKNIFTY</option>
+                  <option value="SENSEX">SENSEX (BSE)</option>
                 </optgroup>
               </select>
             </div>
