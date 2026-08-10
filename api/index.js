@@ -52,7 +52,6 @@ function extractStringsDeep(x, out) {
   if (typeof x === "object") { for (const k of Object.keys(x)) extractStringsDeep(x[k], out); }
 }
 
-// 1. UPDATED: Include MCX FO files in candidate matching
 function findAllFoScripUrls(candidates, baseUrl) {
   return candidates.filter(u => {
     const s = String(u).toLowerCase();
@@ -77,7 +76,7 @@ function chooseBestScripFileUrl(candidates, baseUrl, isOptionChain) {
   return urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0];
 }
 
-// 1. Updated Scrip CSV Parser
+// 1. Updated Scrip CSV Parser (Now correctly reads Expiry Dates from the CSV)
 function parseScripMasterCsv(csvText, isOptionChain) {
   const lines = csvText.split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) return [];
@@ -85,9 +84,10 @@ function parseScripMasterCsv(csvText, isOptionChain) {
   const header = lines[0].split(",").map(h => h.replace(/^"|"$/g, "").trim());
   const iTrd = header.findIndex(h => /trdSym|pTrdSymbol|trading_symbol/i.test(h));
   const iName = header.findIndex(h => /pSymbolName|name|pDesc/i.test(h));
-  const iToken = header.indexOf("pScripRefKey");
-  const iExch = header.indexOf("pExchSeg");
-  const iPSymbol = header.indexOf("pSymbol");
+  const iToken = header.findIndex(h => /pScripRefKey|token/i.test(h));
+  const iExch = header.findIndex(h => /pExchSeg/i.test(h));
+  const iPSymbol = header.findIndex(h => /pSymbol/i.test(h));
+  const iExp = header.findIndex(h => /pExpiryDate|expDt|expiry_date/i.test(h)); 
 
   return lines.slice(1).map(line => {
     const cols = line.split(",").map(v => v.replace(/^"|"$/g, "").trim());
@@ -97,21 +97,34 @@ function parseScripMasterCsv(csvText, isOptionChain) {
     const isOption = /CE$|PE$/i.test(trdSymbol);
     if (isOptionChain && !isOption) return null;
 
-    let detectedExch = cols[iExch] || "";
+    let detectedExch = iExch >= 0 ? cols[iExch] : "";
     if (!detectedExch) {
       if (trdSymbol.includes("BSX") || trdSymbol.includes("SENSEX")) detectedExch = "bse_fo";
       else if (trdSymbol.includes("CRUDEOIL") || trdSymbol.includes("SILVER") || trdSymbol.includes("GOLD")) detectedExch = "mcx_fo";
       else detectedExch = "nse_fo";
     }
 
+    const expStr = iExp >= 0 ? cols[iExp] : "";
+
     return {
       trdSymbol,
-      name: cols[iName] || trdSymbol,
+      name: iName >= 0 ? cols[iName] : trdSymbol,
       exchSeg: detectedExch.toLowerCase(),
-      token: cols[iToken] || "",
-      pSymbol: cols[iPSymbol] || ""
+      token: iToken >= 0 ? cols[iToken] : "",
+      pSymbol: iPSymbol >= 0 ? cols[iPSymbol] : "",
+      expStr // Keep CSV expiry string for accurate date processing
     };
   }).filter(r => r !== null && r.trdSymbol);
+}
+
+// Helper: Fallback Expiry Parser (if CSV date is missing)
+function parseExpiryFromToken(tokenStr) {
+  const match = tokenStr.match(/(\d{2})([A-Z]{3})(\d{2})/);
+  if (!match) return new Date(2099, 0, 1);
+  const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  const monthIdx = months.indexOf(match[2].toUpperCase());
+  if (monthIdx === -1) return new Date(2099, 0, 1);
+  return new Date(2000 + parseInt(match[3]), monthIdx, parseInt(match[1]));
 }
 
 // 2. Updated Option Chain Route
@@ -136,8 +149,7 @@ app.get("/api/option-chain", async (req, res) => {
     const processed = cache.rows.map((r) => {
       const trdSym = (r.trdSymbol || "").toUpperCase();
 
-      // Check if trading symbol belongs to selected underlying index/commodity
-      // e.g. NIFTY26AUG24500CE or SENSEX26AUG75000CE or BSX...
+      // Ensure contract belongs to selected underlying index/commodity
       const isMatch = trdSym.startsWith(cleanSym) || (cleanSym === "SENSEX" && (trdSym.startsWith("BSX") || trdSym.startsWith("SENSEX")));
       if (!isMatch) return null;
 
@@ -145,15 +157,22 @@ app.get("/api/option-chain", async (req, res) => {
       const optType = trdSym.endsWith("CE") ? "CE" : trdSym.endsWith("PE") ? "PE" : null;
       if (!optType) return null;
 
-      // Extract Strike Price using Regex (Extract digits preceding CE or PE)
+      // Extract Strike Price
       const strikeMatch = trdSym.match(/(\d+(?:\.\d+)?)(CE|PE)$/);
       if (!strikeMatch) return null;
 
       const strikeValue = parseFloat(strikeMatch[1]);
       if (isNaN(strikeValue) || strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
 
-      // Extract Expiry Date
-      const expiryDate = parseExpiryFromToken(trdSym);
+      // SAFELY parse exact Expiry Date from CSV to prevent Year 2024 vs 2026 bugs
+      let expiryDate = new Date(2099, 0, 1);
+      if (r.expStr) {
+        // Replace dashes with spaces for native JS date compatibility (e.g. "27-AUG-2026" -> "27 AUG 2026")
+        expiryDate = new Date(r.expStr.replace(/-/g, " "));
+      }
+      if (isNaN(expiryDate.getTime())) {
+        expiryDate = parseExpiryFromToken(trdSym);
+      }
 
       return { 
         ...r, 
@@ -164,7 +183,7 @@ app.get("/api/option-chain", async (req, res) => {
       };
     }).filter(Boolean);
 
-    // Group by expiry date and return top 3 nearest expiries
+    // Group by expiry date and return top 3 nearest active expiries
     const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
     const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 3);
     const finalData = futureRows.filter(r => uniqueTimestamps.includes(r.dateObj.getTime()));
@@ -211,16 +230,6 @@ async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false
 
   SCRIP_CACHE = { updatedAt: now, rows: allRows, type: targetType, meta: { count: allRows.length } };
   return SCRIP_CACHE;
-}
-
-// 3. UPDATED: Flexible expiry token parser supporting standard & MCX patterns
-function parseExpiryFromToken(tokenStr) {
-  const match = tokenStr.match(/(\d{2})([A-Z]{3})(\d{2})/);
-  if (!match) return new Date(2099, 0, 1);
-  const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-  const monthIdx = months.indexOf(match[2].toUpperCase());
-  if (monthIdx === -1) return new Date(2099, 0, 1);
-  return new Date(2000 + parseInt(match[3]), monthIdx, parseInt(match[1]));
 }
 
 // MOUNT ALGO ROUTES
