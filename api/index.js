@@ -200,19 +200,24 @@ app.get("/api/option-chain", async (req, res) => {
     const processed = cache.rows.map((r) => {
       const trdSym = (r.trdSymbol || "").toUpperCase();
 
-      // Check symbol match
-      const isMatch = trdSym.includes(cleanSym) || (cleanSym === "SENSEX" && trdSym.includes("BSX"));
+      // Flexible symbol matching (supports weeklies and monthlies without grabbing NIFTYIT)
+      let isMatch = false;
+      if (cleanSym === "SENSEX") {
+        isMatch = trdSym.startsWith("SENSEX") || trdSym.startsWith("BSX");
+      } else {
+        isMatch = trdSym.startsWith(cleanSym) && !trdSym.startsWith(cleanSym + "IT");
+      }
       if (!isMatch) return null;
 
       let optType = r.optType;
       if (optType !== "CE" && optType !== "PE") return null;
 
-      // Extract Strike safely (Handles scientific notation like '7.6e+06')
+      // Extract Strike safely
       let strikeValue = null;
       if (r.csvStrike !== null && r.csvStrike !== undefined) {
-        let val = Number(r.csvStrike); // Automatically converts '7.6e+06' -> 7600000
+        let val = Number(r.csvStrike);
         if (!isNaN(val) && val > 0) {
-          if (val > spot * 10) val = val / 100; // Paise to Rupees
+          if (val > spot * 10) val = val / 100;
           strikeValue = val;
         }
       } 
@@ -224,12 +229,11 @@ app.get("/api/option-chain", async (req, res) => {
 
       if (!strikeValue || strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
 
-      // Safe Epoch Timestamp vs Date String parser
+      // Safe Expiry Date Parser
       let expiryDate = new Date(2099, 0, 1);
       if (r.expStr) {
         const numExp = Number(r.expStr);
         if (!isNaN(numExp) && numExp > 100000000) {
-          // Convert seconds epoch to JS Date
           expiryDate = new Date(numExp * 1000);
         } else {
           expiryDate = new Date(r.expStr.replace(/-/g, " "));
@@ -248,19 +252,17 @@ app.get("/api/option-chain", async (req, res) => {
       };
     }).filter(Boolean);
 
-    // Filter expiries starting from today, sort by date
+    // Sort by date starting from today
     const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
     const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 3);
     
-    // Pick closest 15 ATM strikes per expiry tab
+    // Extract nearest 15 ATM strikes per expiry
     let finalData = [];
     uniqueTimestamps.forEach(ts => {
       const legsForExpiry = futureRows.filter(r => r.dateObj.getTime() === ts);
       const uniqueStrikes = [...new Set(legsForExpiry.map(r => r.strike))];
       
-      // Sort strikes by proximity to current spot price
       const closestStrikes = uniqueStrikes.sort((a, b) => Math.abs(a - spot) - Math.abs(b - spot)).slice(0, 15);
-      
       finalData.push(...legsForExpiry.filter(r => closestStrikes.includes(r.strike)));
     });
 
