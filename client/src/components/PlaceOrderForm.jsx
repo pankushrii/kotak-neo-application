@@ -2,58 +2,29 @@ import React, { useEffect, useState, useRef } from "react";
 import { ApiClient } from "../apiClient";
 
 export function PlaceOrderForm({ onOrderPlaced }) {
-  const [exchangeType, setExchangeType] = useState("bse_fo"); // Setting BSE default for testing
-  const [optionIndex, setOptionIndex] = useState("SENSEX");
-  const [spotPrice, setSpotPrice] = useState(78500);
+  const [optionIndex, setOptionIndex] = useState("NIFTY");
+  const [spotPrice, setSpotPrice] = useState("");
   const [isFetchingSpot, setIsFetchingSpot] = useState(false);
-  const [lotSize, setLotSize] = useState(20);
+  const [lotSize, setLotSize] = useState(65);
   const [chainData, setChainData] = useState([]);
   const [activeExpiry, setActiveExpiry] = useState(null); 
   const [message, setMessage] = useState({ text: "", type: "" }); 
 
+  // Multi-select Basket State
   const [basket, setBasket] = useState([]);
   const [isExecutingBasket, setIsExecutingBasket] = useState(false);
+  const [showMobileBasket, setShowMobileBasket] = useState(false);
 
   const atmRowRef = useRef(null);
 
-  const handleInstrumentChange = (symbol) => {
-    setOptionIndex(symbol);
-    
-    if (symbol === "CRUDEOIL") {
-      setExchangeType("mcx_fo");
-      setLotSize(100);
-      setSpotPrice(6200); 
-    } else if (symbol === "SILVERM") {
-      setExchangeType("mcx_fo");
-      setLotSize(5);
-      setSpotPrice(85000);
-    } else if (symbol === "GOLDM") {
-      setExchangeType("mcx_fo");
-      setLotSize(10);
-      setSpotPrice(72000);
-    } else if (symbol === "BANKNIFTY") {
-      setExchangeType("nse_fo");
-      setLotSize(30);
-      setSpotPrice(50000);
-    } else if (symbol === "SENSEX") {
-      setExchangeType("bse_fo");
-      setLotSize(20);
-      setSpotPrice(75000);
-    } else {
-      setExchangeType("nse_fo");
-      setLotSize(65);
-      setSpotPrice(24500);
-    }
-  };
-
-  const fetchRealTimeSpot = async (sym) => {
+  // Fetch Real-time Spot
+  const fetchRealTimeSpot = async (indexSym) => {
     setIsFetchingSpot(true);
     try {
-      const res = await ApiClient.getSpotPrice(sym);
+      const res = await ApiClient.getSpotPrice(indexSym);
       const liveSpot = res?.spotPrice || res?.data?.spotPrice || res;
       if (liveSpot && !isNaN(parseFloat(liveSpot)) && parseFloat(liveSpot) > 0) {
         setSpotPrice(parseFloat(liveSpot));
-        console.log(`[FRONTEND DEBUG] Synced live spot price for ${sym}:`, liveSpot);
       }
     } catch (err) {
       console.error("Failed to fetch live spot price:", err);
@@ -62,26 +33,21 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   };
 
-  useEffect(() => { 
-    fetchRealTimeSpot(optionIndex); 
-  }, [optionIndex]);
+  useEffect(() => { fetchRealTimeSpot(optionIndex); }, [optionIndex]);
 
+  // Fetch Option Chain
   useEffect(() => {
-    if (!spotPrice || spotPrice <= 0) return;
+    if (!spotPrice) return;
     const fetchChain = async () => {
       try {
-        console.log(`[FRONTEND DEBUG] Requesting Chain: ${optionIndex}, Spot: ${spotPrice}, Segment: ${exchangeType}`);
-        const seg = exchangeType.toLowerCase();
-        const data = await ApiClient.getOptionChain(optionIndex, spotPrice, seg);
-        console.log(`[FRONTEND DEBUG] Chain data received: ${data.length} items`, data.slice(0, 2));
+        const data = await ApiClient.getOptionChain(optionIndex, spotPrice);
         setChainData(data || []);
       } catch (err) { 
-        console.error("Chain fetch error:", err);
         setMessage({ text: "Failed to load option chain.", type: "error" }); 
       }
     };
     fetchChain();
-  }, [optionIndex, spotPrice, exchangeType]);
+  }, [optionIndex, spotPrice]);
 
   useEffect(() => {
     if (chainData.length > 0) {
@@ -92,6 +58,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   }, [chainData]);
 
+  // Auto-scroll to ATM Strike
   useEffect(() => {
     if (atmRowRef.current) {
       atmRowRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -108,13 +75,12 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
 
     const legId = Date.now().toString() + Math.random().toString(36).substring(2, 5);
-    const segment = (contract.exchSeg || exchangeType).toLowerCase();
 
     const newLeg = {
       id: legId,
       trading_symbol: contract.trdSymbol,
       pSymbol: contract.pSymbol,
-      exchSeg: segment,
+      exchSeg: contract.exchSeg || "nse_fo",
       strike: contract.strike,
       type: contract.type,
       side: defaultSide,
@@ -130,14 +96,12 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
     if (contract.pSymbol) {
       try {
-        const res = await ApiClient.getPrice(contract.pSymbol, segment);
+        const res = await ApiClient.getPrice(contract.pSymbol, contract.exchSeg || "nse_fo");
         const fetchedLtp = res?.success?.[0]?.ltp || res?.data?.[0]?.ltp || res?.[0]?.ltp;
         if (fetchedLtp) {
           setBasket(prev => prev.map(item => item.id === legId ? { ...item, ltp: fetchedLtp, price: item.price || fetchedLtp } : item));
         }
-      } catch (err) { 
-        console.error("LTP fetch error:", err); 
-      }
+      } catch (err) { console.error("LTP fetch error:", err); }
     }
   };
 
@@ -167,7 +131,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         const payload = {
           trading_symbol: item.trading_symbol,
           pSymbol: item.pSymbol,
-          exchSeg: item.exchSeg,
           quantity: numLots * Number(item.lotSize),
           side: item.side,
           product: "NRML",
@@ -228,33 +191,35 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
   return (
     <div className="desktop-split">
+      
+      {/* LEFT COLUMN: OPTION CHAIN SELECTION */}
       <div className="card">
         <div className="card-head">
-          <h2>Option & Commodity Chain</h2>
-          <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Segment: {exchangeType.toUpperCase()}</span>
+          <h2>Option Chain</h2>
+          <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Tap CE / PE to select</span>
         </div>
 
         <div className="form-grid">
+          {/* Index & Spot Price Controls */}
           <div style={{ display: 'flex', gap: '8px' }}>
-            <div className="form-row" style={{ flex: 1.3 }}>
-              <label>Underlying Instrument</label>
-              <select value={optionIndex} onChange={(e) => handleInstrumentChange(e.target.value)}>
-                <optgroup label="NSE / BSE Equity Indices">
-                  <option value="NIFTY">NIFTY 50</option>
-                  <option value="BANKNIFTY">BANKNIFTY</option>
-                  <option value="SENSEX">SENSEX (BSE)</option>
-                </optgroup>
-                <optgroup label="MCX Commodities 🛢️">
-                  <option value="CRUDEOIL">CRUDE OIL (100 BBL)</option>
-                  <option value="SILVERM">SILVERM (5 Kg)</option>
-                  <option value="GOLDM">GOLDM (10 Gm)</option>
-                </optgroup>
+            <div className="form-row" style={{ flex: 1 }}>
+              <label>Index</label>
+              <select value={optionIndex} onChange={(e) => { 
+                const sel = e.target.value; 
+                setOptionIndex(sel);
+                if (sel === "BANKNIFTY") { setLotSize(30); }
+                else if (sel === "SENSEX") { setLotSize(20); }
+                else { setLotSize(65); }
+              }}>
+                <option value="NIFTY">NIFTY</option>
+                <option value="BANKNIFTY">BANKNIFTY</option>
+                <option value="SENSEX">SENSEX</option>
               </select>
             </div>
 
             <div className="form-row" style={{ flex: 1 }}>
               <label style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Spot / Futures</span>
+                <span>Spot Price</span>
                 <span onClick={() => fetchRealTimeSpot(optionIndex)} style={{ color: '#3b82f6', cursor: 'pointer', fontSize: '0.7rem' }}>
                   {isFetchingSpot ? "↻ Sync..." : "↻ Sync"}
                 </span>
@@ -263,11 +228,12 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                 type="number" 
                 value={spotPrice} 
                 onChange={(e) => setSpotPrice(Number(e.target.value))} 
-                placeholder={isFetchingSpot ? "Syncing..." : "Spot Price"}
+                placeholder={isFetchingSpot ? "Syncing..." : "Spot"}
               />
             </div>
           </div>
 
+          {/* Option Chain Display */}
           <div className="option-chain-ui">
             <div className="expiry-tabs">
               {[...new Set(chainData.map(o => new Date(o.dateObj).getTime()))].map((timestamp) => {
@@ -327,7 +293,8 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         </div>
       </div>
 
-      <div className="card">
+      {/* RIGHT COLUMN: MULTI-LEG EDITABLE BASKET */}
+      <div className={`card ${showMobileBasket ? 'mobile-basket-open' : ''}`}>
         <div className="card-head">
           <h2>Basket ({basket.length})</h2>
           {basket.length > 0 && (
@@ -359,7 +326,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: '0.85rem' }}>{item.trading_symbol}</strong>
+                      <strong style={{ fontSize: '0.85rem' }}>{item.trading_symbol.replace(/^[A-Z]+\d+/, "")}</strong>
                       <button onClick={() => removeFromBasket(item.id)} style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: '1rem' }}>✕</button>
                     </div>
 
@@ -436,6 +403,14 @@ export function PlaceOrderForm({ onOrderPlaced }) {
           </div>
         )}
       </div>
+
+      {/* MOBILE STICKY BOTTOM BAR FOR FAST ACCESS */}
+      {basket.length > 0 && (
+        <div className="mobile-basket-bar" onClick={executeBasket}>
+          <span>⚡ {basket.length} LEGS READY</span>
+          <span>EXECUTE NOW →</span>
+        </div>
+      )}
 
     </div>
   );
