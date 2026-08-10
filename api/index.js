@@ -77,7 +77,7 @@ function chooseBestScripFileUrl(candidates, baseUrl, isOptionChain) {
   return urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0];
 }
 
-// 2. UPDATED: Include MCX Instrument types (OPTFUT, FUTCOM, etc.)
+// 1. Updated Scrip CSV Parser
 function parseScripMasterCsv(csvText, isOptionChain) {
   const lines = csvText.split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) return [];
@@ -85,7 +85,6 @@ function parseScripMasterCsv(csvText, isOptionChain) {
   const header = lines[0].split(",").map(h => h.replace(/^"|"$/g, "").trim());
   const iTrd = header.findIndex(h => /trdSym|pTrdSymbol|trading_symbol/i.test(h));
   const iName = header.findIndex(h => /pSymbolName|name|pDesc/i.test(h));
-  const iInst = header.findIndex(h => /pInstType|instrument_type/i.test(h));
   const iToken = header.indexOf("pScripRefKey");
   const iExch = header.indexOf("pExchSeg");
   const iPSymbol = header.indexOf("pSymbol");
@@ -93,12 +92,10 @@ function parseScripMasterCsv(csvText, isOptionChain) {
   return lines.slice(1).map(line => {
     const cols = line.split(",").map(v => v.replace(/^"|"$/g, "").trim());
     const trdSymbol = cols[iTrd] || "";
-    const instType = iInst >= 0 ? cols[iInst] : "";
     
-    // Allow Index Options (OPTIDX, IO) AND Commodity Options (OPTFUT, OPTCOM)
-    if (isOptionChain && !["OPTIDX", "IO", "OPTFUT", "OPTCOM"].includes(instType.toUpperCase())) {
-      return null;
-    }
+    // Check if it's an Option contract (ends in CE or PE)
+    const isOption = /CE$|PE$/i.test(trdSymbol);
+    if (isOptionChain && !isOption) return null;
 
     let detectedExch = cols[iExch] || "";
     if (!detectedExch) {
@@ -109,13 +106,75 @@ function parseScripMasterCsv(csvText, isOptionChain) {
 
     return {
       trdSymbol,
-      name: cols[iName] || "",
+      name: cols[iName] || trdSymbol,
       exchSeg: detectedExch.toLowerCase(),
       token: cols[iToken] || "",
       pSymbol: cols[iPSymbol] || ""
     };
   }).filter(r => r !== null && r.trdSymbol);
 }
+
+// 2. Updated Option Chain Route
+app.get("/api/option-chain", async (req, res) => {
+  try {
+    const { symbol, spotPrice, exchangeSegment } = req.query;
+    const session = getSessionFromReq(req);
+    const cache = await fetchMasterScripCsvAndCache(false, session, true);
+
+    const spot = parseFloat(spotPrice);
+    const cleanSym = (symbol || "NIFTY").toUpperCase();
+    
+    // Determine search range window
+    let range = 1500;
+    if (cleanSym === "SENSEX") range = 4000;
+    if (cleanSym === "CRUDEOIL") range = 500;
+    if (cleanSym === "SILVERM" || cleanSym === "GOLDM" || cleanSym === "SILVER") range = 8000;
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const processed = cache.rows.map((r) => {
+      const trdSym = (r.trdSymbol || "").toUpperCase();
+
+      // Check if trading symbol belongs to selected underlying index/commodity
+      // e.g. NIFTY26AUG24500CE or SENSEX26AUG75000CE or BSX...
+      const isMatch = trdSym.startsWith(cleanSym) || (cleanSym === "SENSEX" && (trdSym.startsWith("BSX") || trdSym.startsWith("SENSEX")));
+      if (!isMatch) return null;
+
+      // Extract Option Type (CE/PE)
+      const optType = trdSym.endsWith("CE") ? "CE" : trdSym.endsWith("PE") ? "PE" : null;
+      if (!optType) return null;
+
+      // Extract Strike Price using Regex (Extract digits preceding CE or PE)
+      const strikeMatch = trdSym.match(/(\d+(?:\.\d+)?)(CE|PE)$/);
+      if (!strikeMatch) return null;
+
+      const strikeValue = parseFloat(strikeMatch[1]);
+      if (isNaN(strikeValue) || strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
+
+      // Extract Expiry Date
+      const expiryDate = parseExpiryFromToken(trdSym);
+
+      return { 
+        ...r, 
+        strike: strikeValue, 
+        type: optType, 
+        dateObj: expiryDate,
+        exchSeg: exchangeSegment || r.exchSeg || "nse_fo"
+      };
+    }).filter(Boolean);
+
+    // Group by expiry date and return top 3 nearest expiries
+    const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
+    const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 3);
+    const finalData = futureRows.filter(r => uniqueTimestamps.includes(r.dateObj.getTime()));
+
+    res.json(finalData);
+  } catch (err) { 
+    console.error("Option chain error:", err);
+    res.status(500).json({ error: err.message }); 
+  }
+});
 
 async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false) {
   const now = Date.now();
@@ -214,61 +273,6 @@ app.post("/api/auth/logout", (req, res) => {
 app.get("/api/auth/session", (req, res) => {
   const s = getSessionFromReq(req);
   res.json({ hasSession: !!(s.sessionToken && s.baseUrl), accountId: s.accountId });
-});
-
-// 4. UPDATED: Dynamic option chain filter supporting MCX ranges & symbols
-app.get("/api/option-chain", async (req, res) => {
-  try {
-    const { symbol, spotPrice, exchangeSegment } = req.query;
-    const session = getSessionFromReq(req);
-    const cache = await fetchMasterScripCsvAndCache(false, session, true);
-
-    const spot = parseFloat(spotPrice);
-    const cleanSym = symbol.toUpperCase();
-    
-    // Set dynamic range window for strike matching
-    let range = 2000;
-    if (cleanSym === "SENSEX") range = 4000;
-    if (cleanSym === "CRUDEOIL") range = 500;
-    if (cleanSym === "SILVERM" || cleanSym === "GOLDM") range = 8000;
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const processed = cache.rows.map((r) => {
-      const rowName = (r.name || "").toString().toUpperCase();
-      const trdSym = (r.trdSymbol || "").toString().toUpperCase();
-
-      // Check symbol match
-      const isMatch = rowName === cleanSym || trdSym.startsWith(cleanSym);
-      if (!isMatch) return null;
-
-      const tokenStr = (r.token || trdSym).toUpperCase();
-      
-      // Match strikes and option types (CE or PE)
-      const match = tokenStr.match(/(\d{2}[A-Z]{3}\d{2})?.*?(\d+)(?:\.\d+)?(CE|PE)$/);
-      if (!match) return null;
-
-      const strikeValue = parseFloat(match[2]);
-      if (strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
-
-      const expiryDate = match[1] ? parseExpiryFromToken(match[1]) : new Date();
-
-      return { 
-        ...r, 
-        strike: strikeValue, 
-        type: match[3], 
-        dateObj: expiryDate,
-        exchSeg: exchangeSegment || r.exchSeg || "mcx_fo"
-      };
-    }).filter(Boolean);
-
-    const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
-    const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 3);
-    const finalData = futureRows.filter(r => uniqueTimestamps.includes(r.dateObj.getTime()));
-
-    res.json(finalData);
-  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get("/api/symbols", async (req, res) => {
