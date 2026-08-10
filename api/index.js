@@ -14,11 +14,6 @@ app.use(cookieParser());
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 
-// Share context across app routes
-app.use((req, res, next) => {
-  next();
-});
-
 function getSessionFromReq(req) {
   return {
     baseUrl: req.cookies.baseUrl,
@@ -55,7 +50,9 @@ function getScripUrlsToDownload(candidates, baseUrl, isOptionChain) {
   });
 
   if (isOptionChain) {
-    return urls.filter(u => /nse_fo|bse_fo|mcx_fo|nfo|bfo|mfo/i.test(u));
+    const matched = urls.filter(u => /nse_fo|bse_fo|mcx_fo|nfo|bfo|mfo/i.test(u));
+    console.log(`[LOG - URLs] Filtered ${matched.length} FO URLs for download:`, matched);
+    return matched;
   }
   return [urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0]];
 }
@@ -80,7 +77,7 @@ function splitCsvLine(line) {
   return result;
 }
 
-function parseScripMasterCsv(csvText, isOptionChain) {
+function parseScripMasterCsv(csvText, isOptionChain, sourceUrl) {
   const lines = csvText.split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) return [];
 
@@ -96,7 +93,8 @@ function parseScripMasterCsv(csvText, isOptionChain) {
   const iOptTp = header.findIndex(h => /pOptionType|optTp|option_type/i.test(h)); 
   const iInst = header.findIndex(h => /pInstType|instrument_type/i.test(h)); 
 
-  return lines.slice(1).map(line => {
+  let count = 0;
+  const rows = lines.slice(1).map(line => {
     const cols = splitCsvLine(line);
     const trdSymbol = cols[iTrd] || "";
     const instType = iInst >= 0 ? cols[iInst].toUpperCase() : "";
@@ -117,6 +115,7 @@ function parseScripMasterCsv(csvText, isOptionChain) {
       else detectedExch = "nse_fo";
     }
 
+    count++;
     return {
       trdSymbol,
       name: iName >= 0 ? cols[iName] : trdSymbol,
@@ -129,6 +128,9 @@ function parseScripMasterCsv(csvText, isOptionChain) {
       instType
     };
   }).filter(r => r !== null && r.trdSymbol);
+
+  console.log(`[LOG - CSV PARSE] Parsed ${sourceUrl.split('/').pop()} -> Total Lines: ${lines.length}, Valid Options Extracted: ${rows.length}`);
+  return rows;
 }
 
 function parseExpiryFromToken(tokenStr) {
@@ -141,6 +143,7 @@ function parseExpiryFromToken(tokenStr) {
 }
 
 async function fetchMasterScripFresh(session, isOptionChain = false) {
+  console.log(`\n[LOG - DL START] Fetching fresh master scrip files from Kotak (CACHE DISABLED)...`);
   const baseUrl = session.baseUrl;
   if (!baseUrl) throw new Error("No baseUrl in session. Login first.");
   const headers = sessionHeadersOrThrow(session);
@@ -155,26 +158,32 @@ async function fetchMasterScripFresh(session, isOptionChain = false) {
   let allRows = [];
   for (const url of urls) {
     try {
+      console.log(`[LOG - DL] Downloading: ${url}`);
       const dl = await axios.get(url, { responseType: "arraybuffer", timeout: 120000 });
       let bin = Buffer.from(dl.data);
       let csvText = /\.gz$/i.test(url) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
-      const rows = parseScripMasterCsv(csvText, isOptionChain);
+      const rows = parseScripMasterCsv(csvText, isOptionChain, url);
       allRows = [...allRows, ...rows];
     } catch (err) {
-      console.error(`[ERROR - SCRIP DL] Failed to fetch/parse ${url}:`, err.message);
+      console.error(`[ERROR - DL] Failed to download/parse ${url}:`, err.message);
     }
   }
 
+  console.log(`[LOG - DL END] Total merged option rows extracted across all CSVs: ${allRows.length}\n`);
   return allRows;
 }
 
-// 🎯 OPTION CHAIN ROUTE (CACHE DISABLED)
+// 🎯 OPTION CHAIN ROUTE
 app.get("/api/option-chain", async (req, res) => {
   try {
     const { symbol, spotPrice, exchangeSegment } = req.query;
+    console.log(`=======================================================`);
+    console.log(`[LOG - REQUEST] /api/option-chain | Symbol: ${symbol} | Spot: ${spotPrice} | Seg: ${exchangeSegment}`);
+    console.log(`=======================================================`);
+
     const session = getSessionFromReq(req);
     
-    // 🛑 FORCE FRESH DOWNLOAD ON EVERY REQUEST (NO CACHE)
+    // NO CACHE: Always download fresh from Kotak
     const rows = await fetchMasterScripFresh(session, true);
 
     const spot = parseFloat(spotPrice);
@@ -188,10 +197,13 @@ app.get("/api/option-chain", async (req, res) => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
+    let matchSymbolCount = 0;
+    let matchRangeCount = 0;
+
     const processed = rows.map((r) => {
       const trdSym = (r.trdSymbol || "").toUpperCase();
 
-      // Flexible symbol matching (supports weeklies and monthlies without grabbing NIFTYIT)
+      // Flexible symbol matching
       let isMatch = false;
       if (cleanSym === "SENSEX") {
         isMatch = trdSym.startsWith("SENSEX") || trdSym.startsWith("BSX");
@@ -199,6 +211,7 @@ app.get("/api/option-chain", async (req, res) => {
         isMatch = trdSym.startsWith(cleanSym) && !trdSym.startsWith(cleanSym + "IT");
       }
       if (!isMatch) return null;
+      matchSymbolCount++;
 
       let optType = r.optType;
       if (optType !== "CE" && optType !== "PE") return null;
@@ -219,6 +232,7 @@ app.get("/api/option-chain", async (req, res) => {
       }
 
       if (!strikeValue || strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
+      matchRangeCount++;
 
       // Safe Expiry Date Parser
       let expiryDate = new Date(2099, 0, 1);
@@ -243,10 +257,14 @@ app.get("/api/option-chain", async (req, res) => {
       };
     }).filter(Boolean);
 
+    console.log(`[LOG - FILTER] ${cleanSym} Symbol Matches: ${matchSymbolCount} | Inside Strike Range (±${range}): ${matchRangeCount}`);
+
     // Sort by date starting from today
     const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
     const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 3);
     
+    console.log(`[LOG - EXPIRIES] Expiries selected:`, uniqueTimestamps.map(ts => new Date(ts).toDateString()));
+
     // Extract nearest 15 ATM strikes per expiry
     let finalData = [];
     uniqueTimestamps.forEach(ts => {
@@ -257,8 +275,10 @@ app.get("/api/option-chain", async (req, res) => {
       finalData.push(...legsForExpiry.filter(r => closestStrikes.includes(r.strike)));
     });
 
+    console.log(`[LOG - RESPONSE] Returning ${finalData.length} total options legs to client.\n`);
     res.json(finalData);
   } catch (err) { 
+    console.error("[ERROR - ROUTE] Option chain error:", err);
     res.status(500).json({ error: err.message }); 
   }
 });
