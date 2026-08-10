@@ -2,36 +2,34 @@ import React, { useEffect, useState, useRef } from "react";
 import { ApiClient } from "../apiClient";
 
 export function PlaceOrderForm({ onOrderPlaced }) {
-  const [exchangeType, setExchangeType] = useState("mcx_fo"); // Lowercase for Kotak API ("mcx_fo", "nse_fo", "bse_fo")
-  const [optionIndex, setOptionIndex] = useState("CRUDEOIL");
-  const [spotPrice, setSpotPrice] = useState(6200);
+  const [exchangeType, setExchangeType] = useState("bse_fo"); // Setting BSE default for testing
+  const [optionIndex, setOptionIndex] = useState("SENSEX");
+  const [spotPrice, setSpotPrice] = useState(78500);
   const [isFetchingSpot, setIsFetchingSpot] = useState(false);
-  const [lotSize, setLotSize] = useState(100);
+  const [lotSize, setLotSize] = useState(20);
   const [chainData, setChainData] = useState([]);
   const [activeExpiry, setActiveExpiry] = useState(null); 
   const [message, setMessage] = useState({ text: "", type: "" }); 
 
-  // Multi-select Basket State
   const [basket, setBasket] = useState([]);
   const [isExecutingBasket, setIsExecutingBasket] = useState(false);
 
   const atmRowRef = useRef(null);
 
-  // Handle Instrument Switch & Apply Appropriate Default Price Ranges / Lot Sizes
   const handleInstrumentChange = (symbol) => {
     setOptionIndex(symbol);
     
     if (symbol === "CRUDEOIL") {
       setExchangeType("mcx_fo");
-      setLotSize(100); // 1 Lot = 100 Barrels
+      setLotSize(100);
       setSpotPrice(6200); 
     } else if (symbol === "SILVERM") {
       setExchangeType("mcx_fo");
-      setLotSize(5); // 1 Lot = 5 Kg
+      setLotSize(5);
       setSpotPrice(85000);
     } else if (symbol === "GOLDM") {
       setExchangeType("mcx_fo");
-      setLotSize(10); // 1 Lot = 10 Grams
+      setLotSize(10);
       setSpotPrice(72000);
     } else if (symbol === "BANKNIFTY") {
       setExchangeType("nse_fo");
@@ -48,7 +46,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   };
 
-  // 1. Fetch Real-time Spot or Futures Price
   const fetchRealTimeSpot = async (sym) => {
     setIsFetchingSpot(true);
     try {
@@ -56,6 +53,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
       const liveSpot = res?.spotPrice || res?.data?.spotPrice || res;
       if (liveSpot && !isNaN(parseFloat(liveSpot)) && parseFloat(liveSpot) > 0) {
         setSpotPrice(parseFloat(liveSpot));
+        console.log(`[FRONTEND DEBUG] Synced live spot price for ${sym}:`, liveSpot);
       }
     } catch (err) {
       console.error("Failed to fetch live spot price:", err);
@@ -68,15 +66,17 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     fetchRealTimeSpot(optionIndex); 
   }, [optionIndex]);
 
-  // 2. Fetch Option / Commodity Chain Data
   useEffect(() => {
     if (!spotPrice || spotPrice <= 0) return;
     const fetchChain = async () => {
       try {
+        console.log(`[FRONTEND DEBUG] Requesting Chain: ${optionIndex}, Spot: ${spotPrice}, Segment: ${exchangeType}`);
         const seg = exchangeType.toLowerCase();
         const data = await ApiClient.getOptionChain(optionIndex, spotPrice, seg);
+        console.log(`[FRONTEND DEBUG] Chain data received: ${data.length} items`, data.slice(0, 2));
         setChainData(data || []);
       } catch (err) { 
+        console.error("Chain fetch error:", err);
         setMessage({ text: "Failed to load option chain.", type: "error" }); 
       }
     };
@@ -92,14 +92,12 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   }, [chainData]);
 
-  // Auto-scroll to ATM Strike Row
   useEffect(() => {
     if (atmRowRef.current) {
       atmRowRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [chainData, activeExpiry, spotPrice]);
 
-  // Handle Multi-selection from Chain directly into Basket
   const handleChainClick = async (contract, defaultSide = "BUY") => {
     if (!contract) return;
 
@@ -130,7 +128,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
     setBasket(prev => [...prev, newLeg]);
 
-    // Fetch Live Price for Selected Contract
     if (contract.pSymbol) {
       try {
         const res = await ApiClient.getPrice(contract.pSymbol, segment);
@@ -159,7 +156,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
   const removeFromBasket = (id) => setBasket(prev => prev.filter(item => item.id !== id));
 
-  // Execute all Basket Orders
   const executeBasket = async () => {
     if (basket.length === 0) return;
     setIsExecutingBasket(true);
@@ -232,8 +228,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
   return (
     <div className="desktop-split">
-      
-      {/* LEFT COLUMN: OPTION & COMMODITY CHAIN */}
       <div className="card">
         <div className="card-head">
           <h2>Option & Commodity Chain</h2>
@@ -241,20 +235,19 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         </div>
 
         <div className="form-grid">
-          {/* Instrument Selector */}
           <div style={{ display: 'flex', gap: '8px' }}>
             <div className="form-row" style={{ flex: 1.3 }}>
               <label>Underlying Instrument</label>
               <select value={optionIndex} onChange={(e) => handleInstrumentChange(e.target.value)}>
-                <optgroup label="MCX Commodities 🛢️">
-                  <option value="CRUDEOIL">CRUDE OIL (100 BBL)</option>
-                  <option value="SILVERM">SILVERM (5 Kg)</option>
-                  <option value="GOLDM">GOLDM (10 Gm)</option>
-                </optgroup>
                 <optgroup label="NSE / BSE Equity Indices">
                   <option value="NIFTY">NIFTY 50</option>
                   <option value="BANKNIFTY">BANKNIFTY</option>
                   <option value="SENSEX">SENSEX (BSE)</option>
+                </optgroup>
+                <optgroup label="MCX Commodities 🛢️">
+                  <option value="CRUDEOIL">CRUDE OIL (100 BBL)</option>
+                  <option value="SILVERM">SILVERM (5 Kg)</option>
+                  <option value="GOLDM">GOLDM (10 Gm)</option>
                 </optgroup>
               </select>
             </div>
@@ -275,7 +268,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
             </div>
           </div>
 
-          {/* Option Chain Display Table */}
           <div className="option-chain-ui">
             <div className="expiry-tabs">
               {[...new Set(chainData.map(o => new Date(o.dateObj).getTime()))].map((timestamp) => {
@@ -335,7 +327,6 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         </div>
       </div>
 
-      {/* RIGHT COLUMN: MULTI-LEG EDITABLE BASKET */}
       <div className="card">
         <div className="card-head">
           <h2>Basket ({basket.length})</h2>
