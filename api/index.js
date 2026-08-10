@@ -58,48 +58,59 @@ function getScripUrlsToDownload(candidates, baseUrl, isOptionChain) {
   });
 
   if (isOptionChain) {
-    const foUrls = urls.filter(u => /nse_fo|bse_fo|mcx_fo|nfo|bfo|mfo/i.test(u));
-    console.log("[DEBUG - URLs] FO Scrip Master URLs selected:", foUrls);
-    return foUrls;
+    return urls.filter(u => /nse_fo|bse_fo|mcx_fo|nfo|bfo|mfo/i.test(u));
   }
-  
-  const cmUrl = urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0];
-  return [cmUrl];
+  return [urls.find(u => /nse_cm/i.test(u) || /eq/i.test(u)) || urls[0]];
 }
 
-// 1. UPDATED PARSER: Cleans stray semicolons and captures pInstType
+// 🟢 FIX 1: Safe CSV Splitter (ignores commas inside quotes)
+function splitCsvLine(line) {
+  let result = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === '"') {
+      inQuotes = !inQuotes;
+    } else if (char === ',' && !inQuotes) {
+      result.push(current.trim().replace(/^"|"$/g, ""));
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  result.push(current.trim().replace(/^"|"$/g, ""));
+  return result;
+}
+
 function parseScripMasterCsv(csvText, isOptionChain, sourceUrl) {
   const lines = csvText.split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) return [];
 
-  // FIX: Strip quotes AND stray semicolons (e.g. "dStrikePrice;")
-  const header = lines[0].split(",").map(h => h.replace(/["';]/g, "").trim());
+  // Parse header securely and strip stray semi-colons
+  const header = splitCsvLine(lines[0]).map(h => h.replace(/;/g, "").trim());
   
   const iTrd = header.findIndex(h => /trdSym|pTrdSymbol|trading_symbol/i.test(h));
   const iName = header.findIndex(h => /pSymbolName|name|pDesc/i.test(h));
   const iToken = header.findIndex(h => /pScripRefKey|token/i.test(h));
   const iExch = header.findIndex(h => /pExchSeg/i.test(h));
   const iPSymbol = header.findIndex(h => /pSymbol/i.test(h));
-  const iExp = header.findIndex(h => /pExpiryDate|expDt|expiry_date/i.test(h)); 
+  const iExp = header.findIndex(h => /pExpiryDate|expDt|expiry_date|lExpiryDate/i.test(h)); 
   const iStrike = header.findIndex(h => /pStrikePrice|stkPrc|strike|dStrikePrice/i.test(h)); 
   const iOptTp = header.findIndex(h => /pOptionType|optTp|option_type/i.test(h)); 
   const iInst = header.findIndex(h => /pInstType|instrument_type/i.test(h)); 
 
-  console.log(`[DEBUG - CSV] ${sourceUrl} Headers -> TrdSym[${iTrd}], Expiry[${iExp}], Strike[${iStrike}], OptTp[${iOptTp}], InstTp[${iInst}]`);
-
   return lines.slice(1).map(line => {
-    const cols = line.split(",").map(v => v.replace(/^"|"$/g, "").trim());
+    const cols = splitCsvLine(line);
     const trdSymbol = cols[iTrd] || "";
     const instType = iInst >= 0 ? cols[iInst].toUpperCase() : "";
     
-    // Check Option Type explicitly
     let optType = iOptTp >= 0 ? cols[iOptTp].toUpperCase() : "";
     if (!optType) {
       if (/CE\s*$/i.test(trdSymbol)) optType = "CE";
       else if (/PE\s*$/i.test(trdSymbol)) optType = "PE";
     }
 
-    // Is this an option contract? (Must be OPTIDX, OPTFUT, OPTCOM, or end in CE/PE)
     const isOption = optType === "CE" || optType === "PE" || /OPT/i.test(instType);
     if (isOptionChain && !isOption) return null;
 
@@ -158,7 +169,6 @@ async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false
       const dl = await axios.get(url, { responseType: "arraybuffer", timeout: 120000 });
       let bin = Buffer.from(dl.data);
       let csvText = /\.gz$/i.test(url) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
-      
       const rows = parseScripMasterCsv(csvText, isOptionChain, url);
       allRows = [...allRows, ...rows];
     } catch (err) {
@@ -170,83 +180,62 @@ async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false
   return SCRIP_CACHE;
 }
 
-// Option Chain Route
+// 🟢 Option Chain Endpoint with Fixed Matchers
 app.get("/api/option-chain", async (req, res) => {
   try {
     const { symbol, spotPrice, exchangeSegment } = req.query;
-    console.log(`\n[DEBUG - API] --- INCOMING OPTION CHAIN REQUEST ---`);
-    console.log(`[DEBUG - API] Symbol: ${symbol}, SpotPrice: ${spotPrice}`);
-
     const session = getSessionFromReq(req);
     const cache = await fetchMasterScripCsvAndCache(false, session, true);
 
     const spot = parseFloat(spotPrice);
     const cleanSym = (symbol || "NIFTY").toUpperCase();
     
-    // Determine search range window
     let range = 1500;
     if (cleanSym === "SENSEX") range = 4000;
     if (cleanSym === "CRUDEOIL") range = 500;
     if (cleanSym === "SILVERM" || cleanSym === "GOLDM" || cleanSym === "SILVER") range = 8000;
 
-    // --- DEEP DUMP LOGGING: Show us exactly what MCX Options look like! ---
-    const allSymbolMatches = cache.rows.filter(r => (r.trdSymbol || "").toUpperCase().includes(cleanSym));
-    if (allSymbolMatches.length > 0) {
-      console.log(`[DEBUG - API DUMP] Found ${allSymbolMatches.length} total rows for ${cleanSym}.`);
-      console.log(`[DEBUG - API DUMP] First 3 Raw Rows:`, JSON.stringify(allSymbolMatches.slice(0, 3), null, 2));
-    } else {
-      console.log(`[DEBUG - API DUMP] WARNING: Zero rows found containing the string "${cleanSym}" in trdSymbol!`);
-    }
-    // -----------------------------------------------------------------------
-
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    let matchCount = 0;
 
     const processed = cache.rows.map((r) => {
       const trdSym = (r.trdSymbol || "").toUpperCase();
 
-      // 1. Match symbol
-      const isMatch = trdSym.includes(cleanSym) || (cleanSym === "SENSEX" && trdSym.includes("BSX"));
-      if (!isMatch) return null;
+      // FIX 2: Strict Matcher to prevent NIFTYIT from rendering inside NIFTY
+      const isStrictMatch = new RegExp("^" + cleanSym + "\\d{2}", "i").test(trdSym) || (cleanSym === "SENSEX" && /^BSX\d{2}/i.test(trdSym));
+      if (!isStrictMatch) return null;
 
-      // 2. Validate Option Type (CE or PE)
       let optType = r.optType;
-      if (!optType) {
-        if (trdSym.endsWith("CE")) optType = "CE";
-        else if (trdSym.endsWith("PE")) optType = "PE";
-      }
       if (optType !== "CE" && optType !== "PE") return null;
 
-      // 3. Forgiving Strike Price Extraction
+      // Extract Strike safely
       let strikeValue = null;
       if (r.csvStrike) {
         let val = parseFloat(r.csvStrike);
-        // Correct Kotak's Paise formatting if needed (e.g. 620000 -> 6200)
-        if (val > spot * 10) val = val / 100; 
+        if (val > spot * 10) val = val / 100; // Correct Kotak paise formatting
         strikeValue = val;
       } 
-      
-      // Regex fallback if CSV column is still empty
       if (!strikeValue || isNaN(strikeValue)) {
         const strikeMatch = trdSym.match(/(\d+(?:\.\d+)?)\s*(?:CE|PE)$/i);
         if (strikeMatch) strikeValue = parseFloat(strikeMatch[1]);
       }
 
-      // 4. Validate Strike Range
-      const inRange = strikeValue && strikeValue >= (spot - range) && strikeValue <= (spot + range);
-      if (!inRange) return null;
+      if (!strikeValue || strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
 
-      // 5. Safe Date Parsing
+      // FIX 3: Safe Epoch Timestamp vs Date String parser
       let expiryDate = new Date(2099, 0, 1);
       if (r.expStr) {
-        expiryDate = new Date(r.expStr.replace(/-/g, " ")); // "19-AUG-2026" -> "19 AUG 2026"
+        const isEpoch = !isNaN(r.expStr) && Number(r.expStr) > 100000000; // e.g. 1787011199
+        if (isEpoch) {
+          expiryDate = new Date(Number(r.expStr) * 1000);
+        } else {
+          expiryDate = new Date(r.expStr.replace(/-/g, " ")); // "11-AUG-2026"
+        }
       }
       if (isNaN(expiryDate.getTime())) {
         expiryDate = parseExpiryFromToken(trdSym);
       }
 
-      matchCount++;
       return { 
         ...r, 
         strike: strikeValue, 
@@ -256,15 +245,13 @@ app.get("/api/option-chain", async (req, res) => {
       };
     }).filter(Boolean);
 
-    console.log(`[DEBUG - API] Total Contracts matching strike range: ${matchCount}`);
-
+    // Filter, sort by date, and grab the first 3 active expiries
     const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
     const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 3);
     
     const finalData = futureRows.filter(r => uniqueTimestamps.includes(r.dateObj.getTime()));
     res.json(finalData);
   } catch (err) { 
-    console.error("[ERROR - API] Option chain error:", err);
     res.status(500).json({ error: err.message }); 
   }
 });
@@ -275,11 +262,7 @@ app.get("/api/auth/accounts", (req, res) => {
   try {
     const accounts = Object.keys(apiConfigs).map(key => {
       const mobile = apiConfigs[key].mobileNumber;
-      return {
-        id: key,
-        ucc: apiConfigs[key].ucc,
-        maskedMobile: `${mobile.substring(0, 5)}****${mobile.substring(mobile.length - 2)}`
-      };
+      return { id: key, ucc: apiConfigs[key].ucc, maskedMobile: `${mobile.substring(0, 5)}****${mobile.substring(mobile.length - 2)}` };
     });
     res.json(accounts);
   } catch (err) { res.status(500).json({ error: "Failed to load account configs." }); }
@@ -289,7 +272,6 @@ app.post("/api/auth/login", async (req, res) => {
   try {
     const { accountId, mpin, totp } = req.body;
     if (!accountId || !mpin || !totp) return res.status(400).json({ error: "Account, MPIN, and TOTP are required." });
-
     const data = await loginWithTotp(accountId, mpin, totp);
     
     const opt = { httpOnly: true, secure: true, sameSite: "none", maxAge: 24 * 60 * 60 * 1000 };
