@@ -5,7 +5,7 @@ const zlib = require("zlib");
 const cookieParser = require("cookie-parser");
 
 const { apiConfigs } = require("./kotakConfig");
-const { loginWithTotp, placeOrder, getOrders, getPositions } = require("./kotakClient");
+const { loginWithTotp, placeOrder, modifyOrder, cancelOrder, getOrders, getPositions } = require("./kotakClient");
 const algoRoutes = require("./algoRoutes");
 
 const app = express();
@@ -49,7 +49,7 @@ function extractStringsDeep(x, out) {
   if (!x) return;
   if (typeof x === "string") { out.push(x); return; }
   if (Array.isArray(x)) { for (const v of x) extractStringsDeep(v, out); return; }
-  if (typeof x === "object") { for (const k of Object.keys(x)) extractStringsDeep(x[k], out); }
+  if (typeof x === "object") { for (const k of Object.keys(x)) extractStringsDeep(k[k], out); }
 }
 
 function findAllFoScripUrls(candidates, baseUrl) {
@@ -251,6 +251,24 @@ app.post("/api/place-order", async (req, res) => {
     const session = getSessionFromReq(req);
     const orderData = req.body; 
     const result = await placeOrder(orderData, session);
+    res.json(result);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post("/api/modify-order", async (req, res) => {
+  try {
+    const session = getSessionFromReq(req);
+    const orderData = req.body; 
+    const result = await modifyOrder(orderData, session);
+    res.json(result);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post("/api/cancel-order", async (req, res) => {
+  try {
+    const session = getSessionFromReq(req);
+    const { orderId } = req.body; 
+    const result = await cancelOrder(orderId, session);
     res.json(result);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
