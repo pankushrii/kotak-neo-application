@@ -27,6 +27,14 @@ export const ApiClient = {
     return api.post("/place-order", body).then((r) => r.data);
   },
 
+  modifyOrder(body) {
+    return api.post("/modify-order", body).then((r) => r.data);
+  },
+
+  cancelOrder(orderId) {
+    return api.post("/cancel-order", { orderId }).then((r) => r.data);
+  },
+
   getPositions() {
     return api.get("/positions").then((r) => r.data);
   },
