@@ -6,6 +6,20 @@ export function OrdersTable({ orders, loading, onRefresh }) {
   const [modifyModal, setModifyModal] = useState(null);     // Modify modal
   const [actionLoading, setActionLoading] = useState(false);
 
+  // Helper to extract Order ID reliably across all Kotak Neo API schema formats
+  const getOrderId = (ord) => {
+    if (!ord) return "";
+    return (
+      ord.nOdrNo || 
+      ord.nOrderNo || 
+      ord.ordNo || 
+      ord.orderId || 
+      ord.ordId || 
+      ord.nOdrNum || 
+      ""
+    );
+  };
+
   const formatTime = (timeStr) => {
     if (!timeStr) return "-";
     try {
@@ -47,10 +61,16 @@ export function OrdersTable({ orders, loading, onRefresh }) {
 
   // Handle Cancel Order
   const handleCancelOrder = async (ord) => {
+    const targetOrderId = getOrderId(ord);
+    if (!targetOrderId) {
+      alert("❌ Error: Could not determine valid Order ID to cancel.");
+      return;
+    }
+
     if (!window.confirm(`Cancel order for ${getCleanSymbol(ord)}?`)) return;
     setActionLoading(true);
     try {
-      await ApiClient.cancelOrder(ord.nOdrNo || ord.orderId);
+      await ApiClient.cancelOrder(targetOrderId);
       alert("✅ Cancel request submitted successfully.");
       if (onRefresh) onRefresh();
     } catch (err) {
@@ -60,36 +80,35 @@ export function OrdersTable({ orders, loading, onRefresh }) {
     }
   };
 
-// Handle Modify Order Submission
-const handleConfirmModify = async () => {
-  if (!modifyModal) return;
-  
-  // Extract order ID with fallbacks
-  const targetOrderId = modifyModal.nOdrNo || modifyModal.orderId || modifyModal.ordId || modifyModal.nOrderNo;
+  // Handle Modify Order Submission
+  const handleConfirmModify = async () => {
+    if (!modifyModal) return;
 
-  if (!targetOrderId) {
-    alert("❌ Error: Could not determine valid Order ID for modification.");
-    return;
-  }
+    const targetOrderId = getOrderId(modifyModal);
 
-  setActionLoading(true);
-  try {
-    await ApiClient.modifyOrder({
-      orderId: String(targetOrderId),
-      price: modifyModal.priceType === "MKT" ? "0" : String(modifyModal.price),
-      quantity: String(modifyModal.quantity),
-      priceType: modifyModal.priceType,
-      trading_symbol: modifyModal.trdSym || modifyModal.trading_symbol || ""
-    });
-    alert("✅ Order modified successfully!");
-    setModifyModal(null);
-    if (onRefresh) onRefresh();
-  } catch (err) {
-    alert(`❌ Modification Failed: ${err?.response?.data?.error || err.message}`);
-  } finally {
-    setActionLoading(false);
-  }
-};
+    if (!targetOrderId) {
+      alert("❌ Error: Could not determine valid Order ID for modification.");
+      return;
+    }
+
+    setActionLoading(true);
+    try {
+      await ApiClient.modifyOrder({
+        orderId: String(targetOrderId),
+        price: modifyModal.priceType === "MKT" ? 0 : Number(modifyModal.price),
+        quantity: Number(modifyModal.quantity),
+        priceType: modifyModal.priceType,
+        trading_symbol: modifyModal.trdSym || modifyModal.trading_symbol || getCleanSymbol(modifyModal)
+      });
+      alert("✅ Order modified successfully!");
+      setModifyModal(null);
+      if (onRefresh) onRefresh();
+    } catch (err) {
+      alert(`❌ Modification Failed: ${err?.response?.data?.error || err.message}`);
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   if (loading && orders.length === 0) {
     return <div className="card"><p style={{ color: '#94a3b8', padding: '20px', textAlign: 'center' }}>Loading order book...</p></div>;
@@ -124,7 +143,7 @@ const handleConfirmModify = async () => {
             <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
                 <strong style={{ fontSize: '1rem' }}>{getCleanSymbol(modifyModal)}</strong>
-                <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Order ID: {modifyModal.nOdrNo || modifyModal.orderId}</div>
+                <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Order ID: {getOrderId(modifyModal) || '-'}</div>
               </div>
 
               <div style={{ display: 'flex', gap: '10px' }}>
@@ -191,7 +210,7 @@ const handleConfirmModify = async () => {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '0.85rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Contract:</span><strong>{getCleanSymbol(selectedOrder)}</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Order ID:</span><code>{selectedOrder.nOdrNo || selectedOrder.orderId || '-'}</code></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Order ID:</span><code>{getOrderId(selectedOrder) || '-'}</code></div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Status:</span>{getStatusBadge(selectedOrder.ordSt)}</div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Side / Product:</span><strong>{selectedOrder.trnsTp || selectedOrder.side} | {selectedOrder.prd || selectedOrder.product || 'NRML'}</strong></div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Filled / Total Qty:</span><strong>{selectedOrder.fldQty || 0} / {selectedOrder.ordQty || selectedOrder.quantity || 0}</strong></div>
@@ -292,12 +311,17 @@ const handleConfirmModify = async () => {
                   {isOpen && (
                     <>
                       <button 
-                        onClick={() => setModifyModal({
-                          ...ord,
-                          priceType: ord.prcTp === "MKT" ? "MKT" : "LMT",
-                          price: ord.prc || ord.price || "0",
-                          quantity: totalQty
-                        })}
+                        onClick={() => {
+                          const orderId = getOrderId(ord);
+                          setModifyModal({
+                            ...ord,
+                            orderId: orderId,
+                            nOdrNo: orderId,
+                            priceType: ord.prcTp === "MKT" || ord.priceType === "MKT" ? "MKT" : "LMT",
+                            price: ord.prc || ord.price || "0",
+                            quantity: totalQty
+                          });
+                        }}
                         style={{ flex: 1, padding: '6px', background: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b', border: '1px solid #f59e0b', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
                       >
                         ✎ MODIFY
@@ -314,7 +338,7 @@ const handleConfirmModify = async () => {
 
                   <button 
                     onClick={() => setSelectedOrder(ord)}
-                    style={{ flex: isOpen ? 1 : 1, padding: '6px', background: 'rgba(255, 255, 255, 0.05)', color: '#cbd5e1', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
+                    style={{ flex: 1, padding: '6px', background: 'rgba(255, 255, 255, 0.05)', color: '#cbd5e1', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
                   >
                     🔍 DETAILS
                   </button>
