@@ -60,26 +60,36 @@ export function OrdersTable({ orders, loading, onRefresh }) {
     }
   };
 
-  // Handle Modify Order Submission
-  const handleConfirmModify = async () => {
-    if (!modifyModal) return;
-    setActionLoading(true);
-    try {
-      await ApiClient.modifyOrder({
-        orderId: modifyModal.nOdrNo || modifyModal.orderId,
-        price: modifyModal.priceType === "MKT" ? 0 : Number(modifyModal.price),
-        quantity: Number(modifyModal.quantity),
-        priceType: modifyModal.priceType
-      });
-      alert("✅ Order modified successfully!");
-      setModifyModal(null);
-      if (onRefresh) onRefresh();
-    } catch (err) {
-      alert(`❌ Modification Failed: ${err?.response?.data?.error || err.message}`);
-    } finally {
-      setActionLoading(false);
-    }
-  };
+// Handle Modify Order Submission
+const handleConfirmModify = async () => {
+  if (!modifyModal) return;
+  
+  // Extract order ID with fallbacks
+  const targetOrderId = modifyModal.nOdrNo || modifyModal.orderId || modifyModal.ordId || modifyModal.nOrderNo;
+
+  if (!targetOrderId) {
+    alert("❌ Error: Could not determine valid Order ID for modification.");
+    return;
+  }
+
+  setActionLoading(true);
+  try {
+    await ApiClient.modifyOrder({
+      orderId: String(targetOrderId),
+      price: modifyModal.priceType === "MKT" ? "0" : String(modifyModal.price),
+      quantity: String(modifyModal.quantity),
+      priceType: modifyModal.priceType,
+      trading_symbol: modifyModal.trdSym || modifyModal.trading_symbol || ""
+    });
+    alert("✅ Order modified successfully!");
+    setModifyModal(null);
+    if (onRefresh) onRefresh();
+  } catch (err) {
+    alert(`❌ Modification Failed: ${err?.response?.data?.error || err.message}`);
+  } finally {
+    setActionLoading(false);
+  }
+};
 
   if (loading && orders.length === 0) {
     return <div className="card"><p style={{ color: '#94a3b8', padding: '20px', textAlign: 'center' }}>Loading order book...</p></div>;
