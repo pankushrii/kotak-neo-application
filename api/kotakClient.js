@@ -202,6 +202,105 @@ async function placeOrder(uiPayload, session, retries = 1) {
   }
 }
 
+async function modifyOrder(uiPayload, session, retries = 1) {
+  console.log(`🚀 [Kotak Client Authenticated Proxy]: Modifying Order ID ${uiPayload.orderId}...`);
+
+  const baseUrl = baseUrlOrThrow(session);
+  const url = `${baseUrl}/quick/order/rule/ms/modify`;
+
+  const jData = {
+    am: "NO",
+    dq: "0",
+    mp: "0",
+    on: String(uiPayload.orderId),
+    pc: uiPayload.product || "NRML",
+    pf: "N",
+    pr: uiPayload.priceType === "MKT" ? "0" : String(uiPayload.price),
+    pt: uiPayload.priceType === "MKT" ? "MKT" : "L",
+    qt: String(uiPayload.quantity),
+    rt: "DAY",
+    tp: "0"
+  };
+
+  const formBody = new URLSearchParams({ jData: JSON.stringify(jData) }).toString();
+
+  const headers_const = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Accept": "application/json",
+    "neo-fin-key": "neotradeapi",
+    "Auth": session.sessionToken,
+    "Sid": session.sessionSid || ""
+  };
+
+  const freshAgent = createFreshProxyAgent();
+
+  try {
+    const res = await axios.post(url, formBody, {
+      headers: headers_const,
+      httpsAgent: freshAgent,
+      httpAgent: freshAgent,
+      proxy: false,
+      timeout: 7000
+    });
+    return res.data;
+  } catch (err) {
+    const isTimeout = err.code === "ETIMEDOUT" || err.code === "ECONNABORTED" || err.message.includes("timeout");
+
+    if (isTimeout && retries > 0) {
+      console.warn(`⚠️ [Proxy Timeout] Retrying modify order ${uiPayload.orderId}...`);
+      return modifyOrder(uiPayload, session, retries - 1);
+    }
+
+    console.error("❌ [Kotak Modify Rejection]:", JSON.stringify(err.response?.data || err.message));
+    throw err;
+  }
+}
+
+async function cancelOrder(orderId, session, retries = 1) {
+  console.log(`🚀 [Kotak Client Authenticated Proxy]: Cancelling Order ID ${orderId}...`);
+
+  const baseUrl = baseUrlOrThrow(session);
+  const url = `${baseUrl}/quick/order/rule/ms/cancel`;
+
+  const jData = {
+    on: String(orderId),
+    am: "NO"
+  };
+
+  const formBody = new URLSearchParams({ jData: JSON.stringify(jData) }).toString();
+
+  const headers_const = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Accept": "application/json",
+    "neo-fin-key": "neotradeapi",
+    "Auth": session.sessionToken,
+    "Sid": session.sessionSid || ""
+  };
+
+  const freshAgent = createFreshProxyAgent();
+
+  try {
+    const res = await axios.post(url, formBody, {
+      headers: headers_const,
+      httpsAgent: freshAgent,
+      httpAgent: freshAgent,
+      proxy: false,
+      timeout: 7000
+    });
+    return res.data;
+  } catch (err) {
+    const isTimeout = err.code === "ETIMEDOUT" || err.code === "ECONNABORTED" || err.message.includes("timeout");
+
+    if (isTimeout && retries > 0) {
+      console.warn(`⚠️ [Proxy Timeout] Retrying cancel order ${orderId}...`);
+      return cancelOrder(orderId, session, retries - 1);
+    }
+
+    console.error("❌ [Kotak Cancel Rejection]:", JSON.stringify(err.response?.data || err.message));
+    throw err;
+  }
+}
+
 async function getOrders(session) {
   const baseUrl = baseUrlOrThrow(session);
   const url = `${baseUrl}/quick/user/orders`;
@@ -241,6 +340,8 @@ async function searchScrip({ exchange_segment = "nse_cm", symbol }) {
 module.exports = {
   loginWithTotp,
   placeOrder,
+  modifyOrder,
+  cancelOrder,
   getOrders,
   getPositions,
   searchScrip
