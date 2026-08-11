@@ -202,15 +202,22 @@ async function placeOrder(uiPayload, session, retries = 1) {
   }
 }
 
+
+
 async function modifyOrder(uiPayload, session, retries = 1) {
   console.log(`🚀 [Kotak Client Authenticated Proxy]: Modifying Order ID ${uiPayload.orderId}...`);
 
   const baseUrl = baseUrlOrThrow(session);
-  const url = `${baseUrl}/quick/order/rule/ms/modify`;
+  // Correct Kotak Neo endpoint for order modifications
+  const url = `${baseUrl}/orders/2.0/orders/modify`;
+
+  const isBseOption = uiPayload.trading_symbol?.includes("SENSEX") || uiPayload.trading_symbol?.includes("BSX");
+  const isNseOption = uiPayload.trading_symbol?.endsWith("CE") || uiPayload.trading_symbol?.endsWith("PE");
 
   const jData = {
     am: "NO",
     dq: "0",
+    es: isBseOption ? "bse_fo" : (isNseOption ? "nse_fo" : "nse_cm"),
     mp: "0",
     on: String(uiPayload.orderId),
     pc: uiPayload.product || "NRML",
@@ -260,7 +267,8 @@ async function cancelOrder(orderId, session, retries = 1) {
   console.log(`🚀 [Kotak Client Authenticated Proxy]: Cancelling Order ID ${orderId}...`);
 
   const baseUrl = baseUrlOrThrow(session);
-  const url = `${baseUrl}/quick/order/rule/ms/cancel`;
+  // Correct Kotak Neo endpoint for order cancellation
+  const url = `${baseUrl}/orders/2.0/orders/cancel`;
 
   const jData = {
     on: String(orderId),
