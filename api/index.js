@@ -49,7 +49,7 @@ function extractStringsDeep(x, out) {
   if (!x) return;
   if (typeof x === "string") { out.push(x); return; }
   if (Array.isArray(x)) { for (const v of x) extractStringsDeep(v, out); return; }
-  if (typeof x === "object") { for (const k of Object.keys(x)) extractStringsDeep(k[k], out); }
+  if (typeof x === "object") { for (const k of Object.keys(x)) extractStringsDeep(x[k], out); }
 }
 
 function findAllFoScripUrls(candidates, baseUrl) {
@@ -78,7 +78,10 @@ function chooseBestScripFileUrl(candidates, baseUrl, isOptionChain) {
 
 function parseScripMasterCsv(csvText, isOptionChain) {
   const lines = csvText.split(/\r?\n/).filter(Boolean);
-  if (lines.length < 2) return [];
+  if (lines.length < 2) {
+    console.warn("⚠️ [Scrip Parser] CSV contains fewer than 2 lines!");
+    return [];
+  }
 
   const header = lines[0].split(",").map(h => h.replace(/^"|"$/g, "").trim());
   const iTrd = header.findIndex(h => /trdSym|pTrdSymbol|trading_symbol/i.test(h));
@@ -88,12 +91,14 @@ function parseScripMasterCsv(csvText, isOptionChain) {
   const iExch = header.indexOf("pExchSeg");
   const iPSymbol = header.indexOf("pSymbol");
 
-  return lines.slice(1).map(line => {
+  console.log(`📊 [Scrip Parser] Headers detected -> trdSym idx: ${iTrd}, name idx: ${iName}, instType idx: ${iInst}`);
+
+  let parsedCount = 0;
+  const results = lines.slice(1).map(line => {
     const cols = line.split(",").map(v => v.replace(/^"|"$/g, "").trim());
     const trdSymbol = cols[iTrd] || "";
     const instType = iInst >= 0 ? cols[iInst] : "";
 
-    // Accept OPTIDX, IO, OI, or empty instType fallback for option chains
     if (isOptionChain) {
       const upperInst = instType.toUpperCase();
       if (upperInst && !["OPTIDX", "IO", "OI", "OPTSTK"].includes(upperInst)) {
@@ -104,6 +109,7 @@ function parseScripMasterCsv(csvText, isOptionChain) {
       }
     }
 
+    parsedCount++;
     return {
       trdSymbol,
       name: cols[iName] || "",
@@ -112,41 +118,55 @@ function parseScripMasterCsv(csvText, isOptionChain) {
       pSymbol: cols[iPSymbol] || trdSymbol
     };
   }).filter(r => r !== null && r.trdSymbol);
+
+  console.log(`✅ [Scrip Parser] Parsed ${parsedCount} valid rows from file.`);
+  return results;
 }
 
 async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false) {
   const now = Date.now();
   const targetType = isOptionChain ? "FO" : "CM";
   
-  if (!force && SCRIP_CACHE.rows.length && SCRIP_CACHE.type === targetType && (now - SCRIP_CACHE.updatedAt < CACHE_DURATION_MS)) {
+  if (!force && SCRIP_CACHE.rows.length > 0 && SCRIP_CACHE.type === targetType && (now - SCRIP_CACHE.updatedAt < CACHE_DURATION_MS)) {
+    console.log(`⚡ [Scrip Cache HIT] Returning cached ${SCRIP_CACHE.rows.length} rows (Type: ${SCRIP_CACHE.type}). Updated ${(now - SCRIP_CACHE.updatedAt) / 1000}s ago.`);
     return SCRIP_CACHE;
   }
+
+  console.log(`🔄 [Scrip Cache MISS / REFRESH] Fetching fresh master scrip CSV from Kotak... (Force: ${force})`);
 
   const baseUrl = session.baseUrl;
   if (!baseUrl) throw new Error("No baseUrl in session. Login first.");
   const headers = sessionHeadersOrThrow(session);
 
   const filePathsUrl = `${baseUrl}/script-details/1.0/masterscrip/file-paths`;
+  console.log(`📥 [Scrip Master] Requesting file paths: ${filePathsUrl}`);
+  
   const filePathsResp = await axios.get(filePathsUrl, { headers });
   
   const candidates = [];
   extractStringsDeep(filePathsResp.data, candidates);
+  console.log(`📥 [Scrip Master] Discovered file path candidates:`, candidates);
   
   const urls = isOptionChain ? findAllFoScripUrls(candidates, baseUrl) : [chooseBestScripFileUrl(candidates, baseUrl, false)];
+  console.log(`📥 [Scrip Master] Target CSV URLs to download:`, urls);
 
   let allRows = [];
   for (const url of urls) {
     try {
+      console.log(`📥 [Scrip Master] Downloading CSV: ${url}...`);
       const dl = await axios.get(url, { responseType: "arraybuffer", timeout: 120000 });
       let bin = Buffer.from(dl.data);
       let csvText = /\.gz$/i.test(url) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
+      
+      console.log(`📄 [Scrip Master] Download complete. File length: ${csvText.length} bytes.`);
       const rows = parseScripMasterCsv(csvText, isOptionChain);
       allRows = [...allRows, ...rows];
     } catch (err) {
-      console.error(`⚠️ Failed to fetch ${url}:`, err.message);
+      console.error(`⚠️ Failed to fetch/parse ${url}:`, err.message);
     }
   }
 
+  console.log(`💾 [Scrip Cache UPDATED] Total active rows cached: ${allRows.length}`);
   SCRIP_CACHE = { updatedAt: now, rows: allRows, type: targetType, meta: { count: allRows.length } };
   return SCRIP_CACHE;
 }
@@ -210,39 +230,93 @@ app.get("/api/auth/session", (req, res) => {
   res.json({ hasSession: !!(s.sessionToken && s.baseUrl), accountId: s.accountId });
 });
 
+// 🎯 GET /api/option-chain (With Logging & ?force=true override)
 app.get("/api/option-chain", async (req, res) => {
+  console.log("──────────────────────────────────────────────────");
+  console.log("📥 [Option Chain Route] GET /api/option-chain requested:", req.query);
+
   try {
-    const { symbol, spotPrice } = req.query;
+    const { symbol = "NIFTY", spotPrice, force } = req.query;
     const session = getSessionFromReq(req);
-    const cache = await fetchMasterScripCsvAndCache(false, session, true);
+    
+    const isForce = force === "true" || force === "1";
+    const cache = await fetchMasterScripCsvAndCache(isForce, session, true);
 
     const spot = parseFloat(spotPrice);
-    const range = symbol.toUpperCase() === "SENSEX" ? 4000 : 2000;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    if (!spot || isNaN(spot)) {
+      console.error("❌ [Option Chain] Invalid or missing spotPrice:", spotPrice);
+      return res.status(400).json({ error: "Valid spotPrice is required" });
+    }
+
+    const targetName = symbol.toUpperCase();
+    const range = targetName === "SENSEX" ? 4000 : 2000;
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    startOfToday.setDate(startOfToday.getDate() - 1); // 1-day margin for timezone handling
+
+    console.log(`🔍 [Option Chain Filter] Total cache rows: ${cache.rows.length} | Target Symbol: ${targetName} | Spot: ${spot} | Range ±${range}`);
+
+    let matchSymbolCount = 0;
+    let matchStrikeCount = 0;
 
     const processed = cache.rows.map((r) => {
       const rowName = (r.name || "").toString().toUpperCase();
-      const targetName = symbol.toUpperCase();
-      const isMatch = rowName === targetName || (targetName === "SENSEX" && (rowName === "BSX" || rowName === "BSE SENSEX"));
-      if (!isMatch) return null;
+      const trdSym = (r.trdSymbol || "").toUpperCase();
 
-      const tokenStr = (r.token || "").toUpperCase();
-      const match = tokenStr.match(/(\d{2}[A-Z]{3}\d{2})(\d+)(?:\.\d+)?(CE|PE)$/);
+      const isMatch = rowName === targetName || 
+                      trdSym.startsWith(targetName) || 
+                      (targetName === "SENSEX" && (rowName === "BSX" || rowName === "BSE SENSEX"));
+      
+      if (!isMatch) return null;
+      matchSymbolCount++;
+
+      // Match token layout: NIFTY26AUG24500CE or 26AUG24500CE or NIFTY2481124300CE
+      const strToParse = (r.token || trdSym).toUpperCase();
+      const match = strToParse.match(/(\d{2}[A-Z]{3}\d{2}|\d{6})(\d+(?:\.\d+)?)(CE|PE)$/);
+
       if (!match) return null;
 
       const strikeValue = parseFloat(match[2]);
-      if (strikeValue < (spot - range) || strikeValue > (spot + range)) return null;
+      if (isNaN(strikeValue) || strikeValue < (spot - range) || strikeValue > (spot + range)) {
+        return null;
+      }
+      matchStrikeCount++;
 
-      return { ...r, strike: strikeValue, type: match[3], dateObj: parseExpiryFromToken(match[1]) };
+      const parsedDate = parseExpiryFromToken(match[1]);
+
+      return { 
+        ...r, 
+        strike: strikeValue, 
+        type: match[3], 
+        dateObj: parsedDate 
+      };
     }).filter(Boolean);
 
-    const futureRows = processed.filter(r => r.dateObj.getTime() >= today.getTime()).sort((a, b) => a.dateObj - b.dateObj);
+    console.log(`📊 [Option Chain Filter] Matched Symbol Name: ${matchSymbolCount} | Matched Strike Range: ${matchStrikeCount}`);
+
+    const futureRows = processed
+      .filter(r => r.dateObj.getTime() >= startOfToday.getTime())
+      .sort((a, b) => a.dateObj - b.dateObj);
+
+    if (!futureRows.length) {
+      console.warn(`⚠️ [Option Chain] 0 contracts remained after expiry filtering. StartOfToday: ${startOfToday.toISOString()}`);
+      console.log("──────────────────────────────────────────────────");
+      return res.json([]);
+    }
+
     const uniqueTimestamps = [...new Set(futureRows.map(r => r.dateObj.getTime()))].slice(0, 3);
     const finalData = futureRows.filter(r => uniqueTimestamps.includes(r.dateObj.getTime()));
 
+    console.log(`✅ [Option Chain Success] Returning ${finalData.length} options contracts across ${uniqueTimestamps.length} expiries.`);
+    console.log("──────────────────────────────────────────────────");
+
     res.json(finalData);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { 
+    console.error("❌ [Option Chain Error]:", err.message);
+    console.log("──────────────────────────────────────────────────");
+    res.status(500).json({ error: err.message }); 
+  }
 });
 
 app.get("/api/symbols", async (req, res) => {
