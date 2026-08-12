@@ -92,15 +92,24 @@ function parseScripMasterCsv(csvText, isOptionChain) {
     const cols = line.split(",").map(v => v.replace(/^"|"$/g, "").trim());
     const trdSymbol = cols[iTrd] || "";
     const instType = iInst >= 0 ? cols[iInst] : "";
-    
-    if (isOptionChain && instType !== "OPTIDX" && instType !== "IO") return null;
+
+    // Accept OPTIDX, IO, OI, or empty instType fallback for option chains
+    if (isOptionChain) {
+      const upperInst = instType.toUpperCase();
+      if (upperInst && !["OPTIDX", "IO", "OI", "OPTSTK"].includes(upperInst)) {
+        return null;
+      }
+      if (!trdSymbol.endsWith("CE") && !trdSymbol.endsWith("PE")) {
+        return null;
+      }
+    }
 
     return {
       trdSymbol,
       name: cols[iName] || "",
       exchSeg: cols[iExch] || (trdSymbol.includes("BSX") || trdSymbol.includes("SENSEX") ? "bse_fo" : "nse_fo"),
       token: cols[iToken] || "",
-      pSymbol: cols[iPSymbol] || ""
+      pSymbol: cols[iPSymbol] || trdSymbol
     };
   }).filter(r => r !== null && r.trdSymbol);
 }
