@@ -291,7 +291,7 @@ function extractNameFromJwt(token) {
 app.get("/api/auth/session", (req, res) => {
   const s = getSessionFromReq(req);
   const cfg = apiConfigs[s.accountId] || apiConfigs["1"];
-  const userName = req.cookies.userName || extractNameFromJwt(s.sessionToken) || cfg?.name || cfg?.ucc || s.accountId;
+  const userName = cfg?.name || req.cookies.userName || extractNameFromJwt(s.sessionToken) || cfg?.ucc || s.accountId;
   res.json({
     hasSession: !!(s.sessionToken && s.baseUrl),
     accountId: s.accountId,
