@@ -28,7 +28,7 @@ function App() {
     try {
       const s = await ApiClient.getSession();
       setHasSession(!!s.hasSession);
-      setAccountUcc(s.ucc || (s.accountId === "2" ? "X0FFV" : "YIVKF"));
+      setAccountUcc(s.userName || s.ucc || (s.accountId === "2" ? "X0FFV" : "YIVKF"));
     } catch (err) {
       setHasSession(false);
       setAccountUcc("");

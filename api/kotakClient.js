@@ -98,14 +98,15 @@ async function mpinValidate({ preAuthToken, preAuthSid, mpin, accountId }) {
     const token = res?.data?.data?.token || res?.data?.token;
     const sid = res?.data?.data?.sid || res?.data?.sid;
     const baseUrl = res?.data?.data?.baseUrl || res?.data?.baseUrl;
+    const greetingName = res?.data?.data?.greetingName || res?.data?.greetingName || "";
 
     if (!token || !baseUrl) {
       console.warn("⚠️ Falling back to preAuth token.");
-      return { token: preAuthToken, sid: preAuthSid, baseUrl: "https://kotaksecurities.com" }; 
+      return { token: preAuthToken, sid: preAuthSid, baseUrl: "https://kotaksecurities.com", greetingName }; 
     }
     
     setSession({ token, sid, baseUrl });
-    return { token, sid, baseUrl };
+    return { token, sid, baseUrl, greetingName };
   } catch (err) {
     if (err.response?.data) {
        const errMsg = err.response.data.message || err.response.data.error?.[0]?.message || "MPIN failed";

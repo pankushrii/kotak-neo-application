@@ -258,6 +258,9 @@ app.post("/api/auth/login", async (req, res) => {
     res.cookie("baseUrl", data.baseUrl, opt);
     res.cookie("sessionSid", data.sid || "none", opt);
     res.cookie("accountId", accountId, opt);
+    if (data.greetingName) {
+      res.cookie("userName", data.greetingName, opt);
+    }
     
     res.json({ success: true });
   } catch (err) { 
@@ -271,16 +274,29 @@ app.post("/api/auth/logout", (req, res) => {
   res.clearCookie("baseUrl", opt);
   res.clearCookie("sessionSid", opt);
   res.clearCookie("accountId", opt);
+  res.clearCookie("userName", opt);
   res.json({ success: true });
 });
+
+function extractNameFromJwt(token) {
+  try {
+    if (!token || !token.includes(".")) return "";
+    const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64").toString("utf8"));
+    return payload.greetingName || payload.name || payload.clientName || payload.firstName || "";
+  } catch {
+    return "";
+  }
+}
 
 app.get("/api/auth/session", (req, res) => {
   const s = getSessionFromReq(req);
   const cfg = apiConfigs[s.accountId] || apiConfigs["1"];
+  const userName = req.cookies.userName || extractNameFromJwt(s.sessionToken) || cfg?.name || cfg?.ucc || s.accountId;
   res.json({
     hasSession: !!(s.sessionToken && s.baseUrl),
     accountId: s.accountId,
-    ucc: cfg?.ucc || s.accountId
+    ucc: cfg?.ucc || s.accountId,
+    userName
   });
 });
 
