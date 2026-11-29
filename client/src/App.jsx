@@ -15,9 +15,20 @@ function App() {
   const [positions, setPositions] = useState([]);
   const [orders, setOrders] = useState([]);
   const [activeTab, setActiveTab] = useState("trade");
+  const [selectedIndex, setSelectedIndex] = useState("NIFTY");
+  const [ticker, setTicker] = useState({ NIFTY: null, BANKNIFTY: null, SENSEX: null });
   const [banner, setBanner] = useState({ text: "", type: "success" });
   const [showInstallModal, setShowInstallModal] = useState(false);
   const { canInstall, isInstalled, isIos, promptInstall } = usePwaInstall();
+
+  const refreshTicker = async () => {
+    try {
+      const data = await ApiClient.getTicker();
+      if (data) setTicker(data);
+    } catch {
+      // silent background tick error
+    }
+  };
 
   const showBanner = (text, type = "success", duration = 3500) => {
     setBanner({ text, type });
@@ -69,7 +80,11 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (hasSession) refreshData().catch(() => {});
+    if (!hasSession) return;
+    refreshData().catch(() => {});
+    refreshTicker();
+    const timer = setInterval(refreshTicker, 2500);
+    return () => clearInterval(timer);
   }, [hasSession]);
 
   const openPositionsCount = positions.filter(p => {
@@ -155,6 +170,59 @@ function App() {
         </div>
       </header>
 
+      {/* LIVE 3-INDEX TOP TICKER STRIP (NIFTY · BANKNIFTY · SENSEX) */}
+      {hasSession && (
+        <div style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(3, 1fr)",
+          gap: "4px",
+          padding: "4px 8px",
+          background: "#070c17",
+          borderBottom: "1px solid rgba(255,255,255,0.06)",
+          maxWidth: "800px",
+          margin: "0 auto",
+          width: "100%"
+        }}>
+          {["NIFTY", "BANKNIFTY", "SENSEX"].map((sym) => {
+            const item = ticker[sym];
+            const isActive = selectedIndex === sym && activeTab === "trade";
+            const isNeg = (item?.change || 0) < 0;
+            const pctStr = item ? `${item.perChange >= 0 ? "+" : ""}${item.perChange.toFixed(2)}%` : "—";
+            return (
+              <button
+                key={sym}
+                onClick={() => {
+                  setSelectedIndex(sym);
+                  if (activeTab !== "trade") setActiveTab("trade");
+                }}
+                style={{
+                  background: isActive ? "rgba(59, 130, 246, 0.14)" : "rgba(255,255,255,0.02)",
+                  border: isActive ? "1px solid rgba(59, 130, 246, 0.45)" : "1px solid rgba(255,255,255,0.05)",
+                  borderRadius: "7px",
+                  padding: "4px 6px",
+                  textAlign: "left",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "1px"
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
+                  <span style={{ fontSize: "0.62rem", fontWeight: 800, color: isActive ? "#60a5fa" : "#94a3b8", fontFamily: "JetBrains Mono, monospace" }}>
+                    {sym === "BANKNIFTY" ? "BANKNFT" : sym}
+                  </span>
+                  <span style={{ fontSize: "0.6rem", fontWeight: 700, color: isNeg ? "#f87171" : "#34d399", fontFamily: "JetBrains Mono, monospace" }}>
+                    {pctStr}
+                  </span>
+                </div>
+                <div style={{ fontSize: "0.78rem", fontWeight: 800, color: "#f8fafc", fontFamily: "JetBrains Mono, monospace" }}>
+                  {item?.ltp ? item.ltp.toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "—"}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* MAIN VIEWPORT */}
       <main className="main-content container">
         {banner.text && (
@@ -181,6 +249,9 @@ function App() {
           <>
             {activeTab === "trade" && (
               <PlaceOrderForm
+                selectedIndex={selectedIndex}
+                onSelectIndex={setSelectedIndex}
+                ticker={ticker}
                 onOrderPlaced={() => {
                   showBanner("Order executed! Updating live telemetry...", "success", 2500);
                   refreshData();

@@ -62,6 +62,14 @@ export const ApiClient = {
     return api.get("/option-chain", { params: { symbol, spotPrice } }).then((r) => r.data);
   },
 
+  getNativeOptionChain(symbol = "NIFTY", expiry = "", count = 40) {
+    return api.get("/market/option-chain", { params: { symbol, expiry, count } }).then((r) => r.data);
+  },
+
+  getTicker() {
+    return api.get("/market/ticker").then((r) => r.data);
+  },
+
   getPrice(pSymbol, seg = "nse_fo") {
     return api.get("/get-ltp", { params: { pSymbol, exchange: seg } }).then((r) => r.data);
   },

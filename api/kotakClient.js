@@ -1,31 +1,11 @@
 // api/kotakClient.js
 
 const axios = require("axios");
-const { HttpsProxyAgent } = require("https-proxy-agent");
+const { getProxyAxiosConfig } = require("./httpClient");
 const { apiConfigs } = require("./kotakConfig");
 const { setSession } = require("./sessionStore");
 
-// ---------- SEBI MANDATE PROXY CONFIGURATION WITH AUTH ----------
-const PROXY_URL = process.env.PROXY_URL || "http://mykotakuser:superpowers@2047@140.245.254.194:7378";
-
-// Helper to safely parse proxy URL with Basic Auth credentials
-function createFreshProxyAgent() {
-  const parsedProxyUrl = new URL(PROXY_URL);
-
-  return new HttpsProxyAgent(parsedProxyUrl.href, {
-    keepAlive: false,
-    timeout: 7000 // 7s strict timeout
-  });
-}
-
-// Global agent for standard login/queries
-const globalProxyAgent = createFreshProxyAgent();
-const globalProxyConfig = {
-  httpsAgent: globalProxyAgent,
-  httpAgent: globalProxyAgent,
-  proxy: false
-};
-// -----------------------------------------------------------------
+const globalProxyConfig = getProxyAxiosConfig(8000);
 
 // Fixed login base
 const FIXED_LOGIN_BASE = "https://mis.kotaksecurities.com";
@@ -176,15 +156,10 @@ async function executeOrderRequest(url, formBody, session, label, retries = 1) {
     "Sid": session.sessionSid || ""
   };
 
-  const freshAgent = createFreshProxyAgent();
-
   try {
     const res = await axios.post(url, formBody, {
       headers: headers_const,
-      httpsAgent: freshAgent,
-      httpAgent: freshAgent,
-      proxy: false,
-      timeout: 7000
+      ...getProxyAxiosConfig(7000)
     });
 
     if (res.data?.stat === "Not_Ok" || (res.data?.stCode && Number(res.data.stCode) >= 400)) {
