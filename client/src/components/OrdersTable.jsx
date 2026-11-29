@@ -1,10 +1,11 @@
 import React, { useState } from "react";
-import { ApiClient } from "../apiClient";
+import { ApiClient, getErrorMessage } from "../apiClient";
 
 export function OrdersTable({ orders, loading, onRefresh }) {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [modifyModal, setModifyModal] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [error, setError] = useState("");
 
   const getOrderId = (ord) => {
     if (!ord) return "";
@@ -60,17 +61,18 @@ export function OrdersTable({ orders, loading, onRefresh }) {
   const handleCancelOrder = async (ord) => {
     const targetOrderId = getOrderId(ord);
     if (!targetOrderId) {
-      alert("Error: Could not determine valid Order ID to cancel.");
+      setError("Could not determine valid Order ID to cancel.");
       return;
     }
 
     if (!window.confirm(`Cancel order for ${getCleanSymbol(ord)}?`)) return;
     setActionLoading(true);
+    setError("");
     try {
       await ApiClient.cancelOrder(targetOrderId);
       if (onRefresh) onRefresh();
     } catch (err) {
-      alert(`Cancel Failed: ${err?.response?.data?.error || err.message}`);
+      setError(`Cancel Failed: ${getErrorMessage(err)}`);
     } finally {
       setActionLoading(false);
     }
@@ -81,11 +83,12 @@ export function OrdersTable({ orders, loading, onRefresh }) {
     const targetOrderId = getOrderId(modifyModal);
 
     if (!targetOrderId) {
-      alert("Error: Could not determine valid Order ID for modification.");
+      setError("Could not determine valid Order ID for modification.");
       return;
     }
 
     setActionLoading(true);
+    setError("");
     try {
       await ApiClient.modifyOrder({
         orderId: String(targetOrderId),
@@ -97,7 +100,7 @@ export function OrdersTable({ orders, loading, onRefresh }) {
       setModifyModal(null);
       if (onRefresh) onRefresh();
     } catch (err) {
-      alert(`Modification Failed: ${err?.response?.data?.error || err.message}`);
+      setError(`Modification Failed: ${getErrorMessage(err)}`);
     } finally {
       setActionLoading(false);
     }
@@ -120,6 +123,13 @@ export function OrdersTable({ orders, loading, onRefresh }) {
 
   return (
     <div style={{ paddingBottom: "20px" }}>
+      {error && (
+        <div className="message error" style={{ marginBottom: "12px" }}>
+          <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>error</span>
+          <span style={{ flex: 1 }}>{error}</span>
+          <button onClick={() => setError("")} style={{ background: "none", border: "none", color: "#f87171", fontSize: "16px" }}>✕</button>
+        </div>
+      )}
       
       {/* HEADER WITH SYNC */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", padding: "0 4px" }}>

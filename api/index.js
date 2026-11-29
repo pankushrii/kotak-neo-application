@@ -2,6 +2,8 @@ const express = require("express");
 const cors = require("cors");
 const axios = require("axios");
 const zlib = require("zlib");
+const fs = require("fs");
+const path = require("path");
 const cookieParser = require("cookie-parser");
 
 const { apiConfigs } = require("./kotakConfig");
@@ -14,14 +16,48 @@ app.use(cookieParser());
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 
-let SCRIP_CACHE = { updatedAt: 0, rows: [], type: null, meta: { sourceUrl: null, count: 0 } };
-const CACHE_DURATION_MS = 24 * 60 * 60 * 1000;
+const FO_DISK_CACHE_PATH = path.join("/tmp", "kotak_fo_scrip_cache.json");
+const SCRIP_CACHES = {
+  FO: { updatedAt: 0, rows: [], type: "FO", meta: { count: 0 } },
+  CM: { updatedAt: 0, rows: [], type: "CM", meta: { count: 0 } }
+};
+const CACHE_DURATION_MS = 12 * 60 * 60 * 1000;
+
+// Load FO disk cache on startup if fresh
+try {
+  if (fs.existsSync(FO_DISK_CACHE_PATH)) {
+    const raw = JSON.parse(fs.readFileSync(FO_DISK_CACHE_PATH, "utf8"));
+    if (raw?.updatedAt && Array.isArray(raw.rows) && (Date.now() - raw.updatedAt < CACHE_DURATION_MS)) {
+      SCRIP_CACHES.FO = raw;
+      console.log(`⚡ [Startup] Loaded ${raw.rows.length} FO contracts from disk cache.`);
+    }
+  }
+} catch (e) {
+  console.warn("⚠️ Could not load FO disk cache:", e.message);
+}
 
 // Share context across app routes
 app.use((req, res, next) => {
-  req.app.set("SCRIP_CACHE", SCRIP_CACHE);
+  req.app.set("SCRIP_CACHE", SCRIP_CACHES.FO);
   next();
 });
+
+function sendApiError(res, err, fallbackStatus = 500) {
+  const status = err.statusCode || err.response?.status || fallbackStatus;
+  const data = err.kotakData || err.response?.data;
+  const message =
+    data?.errMsg ||
+    data?.message ||
+    (Array.isArray(data?.error) ? data.error.map((e) => e.message || e).join(", ") : null) ||
+    err.message ||
+    "Unexpected server error";
+
+  return res.status(status).json({
+    error: message,
+    code: data?.stCode || status,
+    details: data || null
+  });
+}
 
 function getSessionFromReq(req) {
   return {
@@ -77,7 +113,7 @@ function chooseBestScripFileUrl(candidates, baseUrl, isOptionChain) {
 }
 
 function parseScripMasterCsv(csvText, isOptionChain) {
-  const lines = csvText.split(/\r?\n/).filter(Boolean);
+  const lines = csvText.split(/\r?\n/);
   if (lines.length < 2) {
     console.warn("⚠️ [Scrip Parser] CSV contains fewer than 2 lines!");
     return [];
@@ -91,84 +127,97 @@ function parseScripMasterCsv(csvText, isOptionChain) {
   const iExch = header.indexOf("pExchSeg");
   const iPSymbol = header.indexOf("pSymbol");
 
-  console.log(`📊 [Scrip Parser] Headers detected -> trdSym idx: ${iTrd}, name idx: ${iName}, instType idx: ${iInst}`);
+  const results = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
 
-  let parsedCount = 0;
-  const results = lines.slice(1).map(line => {
-    const cols = line.split(",").map(v => v.replace(/^"|"$/g, "").trim());
-    const trdSymbol = cols[iTrd] || "";
-    const instType = iInst >= 0 ? cols[iInst] : "";
+    // Fast pre-filter before splitting columns on 100k+ FO rows
+    if (isOptionChain && !line.includes("CE") && !line.includes("PE")) {
+      continue;
+    }
+
+    const cols = line.split(",");
+    const clean = (idx) => (idx >= 0 && cols[idx] ? cols[idx].replace(/^"|"$/g, "").trim() : "");
+
+    const trdSymbol = clean(iTrd);
+    if (!trdSymbol) continue;
 
     if (isOptionChain) {
-      const upperInst = instType.toUpperCase();
+      const upperInst = clean(iInst).toUpperCase();
       if (upperInst && !["OPTIDX", "IO", "OI", "OPTSTK"].includes(upperInst)) {
-        return null;
+        continue;
       }
       if (!trdSymbol.endsWith("CE") && !trdSymbol.endsWith("PE")) {
-        return null;
+        continue;
       }
     }
 
-    parsedCount++;
-    return {
+    results.push({
       trdSymbol,
-      name: cols[iName] || "",
-      exchSeg: cols[iExch] || (trdSymbol.includes("BSX") || trdSymbol.includes("SENSEX") ? "bse_fo" : "nse_fo"),
-      token: cols[iToken] || "",
-      pSymbol: cols[iPSymbol] || trdSymbol
-    };
-  }).filter(r => r !== null && r.trdSymbol);
+      name: clean(iName),
+      exchSeg: clean(iExch) || (trdSymbol.includes("BSX") || trdSymbol.includes("SENSEX") ? "bse_fo" : "nse_fo"),
+      token: clean(iToken),
+      pSymbol: clean(iPSymbol) || trdSymbol
+    });
+  }
 
-  console.log(`✅ [Scrip Parser] Parsed ${parsedCount} valid rows from file.`);
+  console.log(`✅ [Scrip Parser] Parsed ${results.length} valid rows from file.`);
   return results;
 }
 
 async function fetchMasterScripCsvAndCache(force, session, isOptionChain = false) {
   const now = Date.now();
   const targetType = isOptionChain ? "FO" : "CM";
-  
-  if (!force && SCRIP_CACHE.rows.length > 0 && SCRIP_CACHE.type === targetType && (now - SCRIP_CACHE.updatedAt < CACHE_DURATION_MS)) {
-    console.log(`⚡ [Scrip Cache HIT] Returning cached ${SCRIP_CACHE.rows.length} rows (Type: ${SCRIP_CACHE.type}). Updated ${(now - SCRIP_CACHE.updatedAt) / 1000}s ago.`);
-    return SCRIP_CACHE;
+  const activeCache = SCRIP_CACHES[targetType];
+
+  if (!force && activeCache.rows.length > 0 && (now - activeCache.updatedAt < CACHE_DURATION_MS)) {
+    console.log(`⚡ [Scrip Cache HIT] Returning cached ${activeCache.rows.length} rows (${targetType}).`);
+    return activeCache;
   }
 
-  console.log(`🔄 [Scrip Cache MISS / REFRESH] Fetching fresh master scrip CSV from Kotak... (Force: ${force})`);
+  console.log(`🔄 [Scrip Cache MISS / REFRESH] Fetching fresh master scrip CSV from Kotak... (Type: ${targetType}, Force: ${force})`);
 
   const baseUrl = session.baseUrl;
   if (!baseUrl) throw new Error("No baseUrl in session. Login first.");
   const headers = sessionHeadersOrThrow(session);
 
   const filePathsUrl = `${baseUrl}/script-details/1.0/masterscrip/file-paths`;
-  console.log(`📥 [Scrip Master] Requesting file paths: ${filePathsUrl}`);
-  
-  const filePathsResp = await axios.get(filePathsUrl, { headers });
+  const filePathsResp = await axios.get(filePathsUrl, { headers, timeout: 10000 });
   
   const candidates = [];
   extractStringsDeep(filePathsResp.data, candidates);
-  console.log(`📥 [Scrip Master] Discovered file path candidates:`, candidates);
-  
   const urls = isOptionChain ? findAllFoScripUrls(candidates, baseUrl) : [chooseBestScripFileUrl(candidates, baseUrl, false)];
-  console.log(`📥 [Scrip Master] Target CSV URLs to download:`, urls);
+  console.log(`📥 [Scrip Master] Downloading ${urls.length} CSV(s) in parallel...`);
 
-  let allRows = [];
-  for (const url of urls) {
+  const downloadedBatches = await Promise.all(
+    urls.map(async (url) => {
+      try {
+        const dl = await axios.get(url, { responseType: "arraybuffer", timeout: 60000 });
+        const bin = Buffer.from(dl.data);
+        const csvText = /\.gz$/i.test(url) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
+        return parseScripMasterCsv(csvText, isOptionChain);
+      } catch (err) {
+        console.error(`⚠️ Failed to fetch/parse ${url}:`, err.message);
+        return [];
+      }
+    })
+  );
+
+  const allRows = downloadedBatches.flat();
+  const updated = { updatedAt: now, rows: allRows, type: targetType, meta: { count: allRows.length } };
+  SCRIP_CACHES[targetType] = updated;
+
+  if (targetType === "FO" && allRows.length > 0) {
     try {
-      console.log(`📥 [Scrip Master] Downloading CSV: ${url}...`);
-      const dl = await axios.get(url, { responseType: "arraybuffer", timeout: 120000 });
-      let bin = Buffer.from(dl.data);
-      let csvText = /\.gz$/i.test(url) ? zlib.gunzipSync(bin).toString("utf-8") : bin.toString("utf-8");
-      
-      console.log(`📄 [Scrip Master] Download complete. File length: ${csvText.length} bytes.`);
-      const rows = parseScripMasterCsv(csvText, isOptionChain);
-      allRows = [...allRows, ...rows];
-    } catch (err) {
-      console.error(`⚠️ Failed to fetch/parse ${url}:`, err.message);
+      fs.writeFileSync(FO_DISK_CACHE_PATH, JSON.stringify(updated));
+    } catch (e) {
+      console.warn("⚠️ Failed to persist FO disk cache:", e.message);
     }
   }
 
-  console.log(`💾 [Scrip Cache UPDATED] Total active rows cached: ${allRows.length}`);
-  SCRIP_CACHE = { updatedAt: now, rows: allRows, type: targetType, meta: { count: allRows.length } };
-  return SCRIP_CACHE;
+  console.log(`💾 [Scrip Cache UPDATED] Total ${targetType} rows cached: ${allRows.length}`);
+  return updated;
 }
 
 function parseExpiryFromToken(tokenStr) {
@@ -249,7 +298,8 @@ app.get("/api/option-chain", async (req, res) => {
     }
 
     const targetName = symbol.toUpperCase();
-    const range = targetName === "SENSEX" ? 4000 : 2000;
+    const customRange = parseInt(req.query.range, 10);
+    const range = !isNaN(customRange) && customRange > 0 ? customRange : (targetName === "SENSEX" ? 2500 : 1200);
 
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
@@ -315,7 +365,7 @@ app.get("/api/option-chain", async (req, res) => {
   } catch (err) { 
     console.error("❌ [Option Chain Error]:", err.message);
     console.log("──────────────────────────────────────────────────");
-    res.status(500).json({ error: err.message }); 
+    return sendApiError(res, err, 500);
   }
 });
 
@@ -326,7 +376,7 @@ app.get("/api/symbols", async (req, res) => {
     const cache = await fetchMasterScripCsvAndCache(false, session, false);
     const matches = cache.rows.filter(r => r.trdSymbol.toUpperCase().includes(q)).slice(0, 15);
     res.json(matches);
-  } catch (err) { res.status(401).json({ error: err.message }); }
+  } catch (err) { return sendApiError(res, err, 401); }
 });
 
 app.post("/api/place-order", async (req, res) => {
@@ -335,7 +385,7 @@ app.post("/api/place-order", async (req, res) => {
     const orderData = req.body; 
     const result = await placeOrder(orderData, session);
     res.json(result);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { return sendApiError(res, err, 500); }
 });
 
 app.post("/api/modify-order", async (req, res) => {
@@ -344,7 +394,7 @@ app.post("/api/modify-order", async (req, res) => {
     const orderData = req.body; 
     const result = await modifyOrder(orderData, session);
     res.json(result);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { return sendApiError(res, err, 500); }
 });
 
 app.post("/api/cancel-order", async (req, res) => {
@@ -353,7 +403,7 @@ app.post("/api/cancel-order", async (req, res) => {
     const { orderId } = req.body; 
     const result = await cancelOrder(orderId, session);
     res.json(result);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { return sendApiError(res, err, 500); }
 });
 
 app.get("/api/get-ltp", async (req, res) => {

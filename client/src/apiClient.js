@@ -5,6 +5,17 @@ const api = axios.create({
   withCredentials: true 
 });
 
+export function getErrorMessage(err, fallback = "Request failed") {
+  const data = err?.response?.data;
+  if (data) {
+    if (typeof data.error === "string" && data.error) return data.error;
+    if (typeof data.errMsg === "string" && data.errMsg) return data.errMsg;
+    if (typeof data.message === "string" && data.message) return data.message;
+    if (Array.isArray(data.error)) return data.error.map((e) => e.message || e).join(", ");
+  }
+  return err?.message || fallback;
+}
+
 export const ApiClient = {
 
   getAccounts() {

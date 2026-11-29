@@ -4,7 +4,7 @@ import { PlaceOrderForm } from "./components/PlaceOrderForm";
 import { PositionsTable } from "./components/PositionsTable";
 import { OrdersTable } from "./components/OrdersTable";
 import { MultiLegAlgoPanel } from "./components/MultiLegAlgoPanel";
-import { ApiClient } from "./apiClient";
+import { ApiClient, getErrorMessage } from "./apiClient";
 import "./styles.css";
 
 function App() {
@@ -13,7 +13,12 @@ function App() {
   const [positions, setPositions] = useState([]);
   const [orders, setOrders] = useState([]);
   const [activeTab, setActiveTab] = useState("trade");
-  const [banner, setBanner] = useState("");
+  const [banner, setBanner] = useState({ text: "", type: "success" });
+
+  const showBanner = (text, type = "success", duration = 3500) => {
+    setBanner({ text, type });
+    setTimeout(() => setBanner({ text: "", type: "success" }), duration);
+  };
 
   const refreshSession = async () => {
     try {
@@ -35,8 +40,7 @@ function App() {
       setPositions(pos?.data || pos || []);
       setOrders(ord?.data || ord || []);
     } catch (e) {
-      setBanner("Failed to refresh telemetry.");
-      setTimeout(() => setBanner(""), 4000);
+      showBanner(getErrorMessage(e, "Failed to refresh telemetry."), "error", 5000);
       console.error(e);
     } finally {
       setLoadingData(false);
@@ -117,10 +121,12 @@ function App() {
 
       {/* MAIN VIEWPORT */}
       <main className="main-content container">
-        {banner && (
-          <div className="message success" style={{ marginBottom: '12px' }}>
-            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>check_circle</span>
-            <span>{banner}</span>
+        {banner.text && (
+          <div className={`message ${banner.type === "error" ? "error" : "success"}`} style={{ marginBottom: '12px' }}>
+            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+              {banner.type === "error" ? "error" : "check_circle"}
+            </span>
+            <span>{banner.text}</span>
           </div>
         )}
 
@@ -140,8 +146,7 @@ function App() {
             {activeTab === "trade" && (
               <PlaceOrderForm
                 onOrderPlaced={() => {
-                  setBanner("Order executed! Updating live telemetry...");
-                  setTimeout(() => setBanner(""), 2500);
+                  showBanner("Order executed! Updating live telemetry...", "success", 2500);
                   refreshData();
                 }}
               />
@@ -150,8 +155,7 @@ function App() {
             {activeTab === "algo" && (
               <MultiLegAlgoPanel
                 onOrderExecuted={() => {
-                  setBanner("Strategy deployed! Checking open positions...");
-                  setTimeout(() => setBanner(""), 3000);
+                  showBanner("Strategy deployed! Checking open positions...", "success", 3000);
                   refreshData();
                 }}
               />

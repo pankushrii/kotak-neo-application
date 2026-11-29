@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { ApiClient } from "../apiClient";
+import { ApiClient, getErrorMessage } from "../apiClient";
 
 export function PositionsTable() {
   const [positions, setPositions] = useState([]);
@@ -17,13 +17,14 @@ export function PositionsTable() {
   const fetchPositions = async () => {
     try {
       setLoading(true);
+      setError("");
       const data = await ApiClient.getPositions();
       setPositions(data || []);
       if (data && data.length > 0) {
         fetchLivePrices(data);
       }
     } catch (err) {
-      setError("Failed to load positions.");
+      setError(getErrorMessage(err, "Failed to load positions."));
     } finally {
       setLoading(false);
     }
@@ -129,6 +130,7 @@ export function PositionsTable() {
 
     setActionLoading(true);
     setOrderModal(null);
+    setError("");
     
     try {
       await ApiClient.placeOrder({
@@ -141,7 +143,7 @@ export function PositionsTable() {
       });
       fetchPositions(); 
     } catch (err) {
-      alert(`Order Failed: ${err?.response?.data?.error || err.message}`);
+      setError(`Order Failed: ${getErrorMessage(err)}`);
     } finally {
       setActionLoading(false);
     }
@@ -160,6 +162,13 @@ export function PositionsTable() {
 
   return (
     <div style={{ paddingBottom: "20px" }}>
+      {error && (
+        <div className="message error" style={{ marginBottom: "12px" }}>
+          <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>error</span>
+          <span style={{ flex: 1 }}>{error}</span>
+          <button onClick={() => setError("")} style={{ background: "none", border: "none", color: "#f87171", fontSize: "16px" }}>✕</button>
+        </div>
+      )}
       
       {/* MOBILE TOTAL NET P&L BANNER */}
       {Object.keys(groupedPositions).length > 0 && (

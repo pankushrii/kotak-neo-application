@@ -1,10 +1,11 @@
 import React, { useEffect, useState, useRef } from "react";
-import { ApiClient } from "../apiClient";
+import { ApiClient, getErrorMessage } from "../apiClient";
 
 export function PlaceOrderForm({ onOrderPlaced }) {
   const [optionIndex, setOptionIndex] = useState("NIFTY");
   const [spotPrice, setSpotPrice] = useState("");
   const [isFetchingSpot, setIsFetchingSpot] = useState(false);
+  const [isLoadingChain, setIsLoadingChain] = useState(false);
   const [lotSize, setLotSize] = useState(65);
   const [chainData, setChainData] = useState([]);
   const [activeExpiry, setActiveExpiry] = useState(null); 
@@ -17,6 +18,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   const [isFetchingLtp, setIsFetchingLtp] = useState(false);
 
   const atmRowRef = useRef(null);
+  const lastFetchedChainRef = useRef({ index: null, spot: 0 });
 
   // Fetch Real-time Spot
   const fetchRealTimeSpot = async (indexSym) => {
@@ -28,26 +30,40 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         setSpotPrice(parseFloat(liveSpot));
       }
     } catch (err) {
-      console.error("Failed to fetch live spot price:", err);
+      setMessage({ text: getErrorMessage(err, "Failed to fetch spot price."), type: "error" });
     } finally {
       setIsFetchingSpot(false);
     }
   };
 
   useEffect(() => { 
+    setChainData([]);
+    setSpotPrice("");
+    setMessage({ text: "", type: "" });
+    lastFetchedChainRef.current = { index: null, spot: 0 };
     fetchRealTimeSpot(optionIndex); 
     setLotSize(optionIndex === "NIFTY" ? 65 : 20);
   }, [optionIndex]);
 
-  // Fetch Option Chain
+  // Fetch Option Chain (avoid redundant re-fetches if spot moved < 300 pts on same index)
   useEffect(() => {
     if (!spotPrice) return;
+    const prev = lastFetchedChainRef.current;
+    if (prev.index === optionIndex && Math.abs(spotPrice - prev.spot) < 300) {
+      return;
+    }
+
     const fetchChain = async () => {
+      setIsLoadingChain(true);
       try {
         const data = await ApiClient.getOptionChain(optionIndex, spotPrice);
+        lastFetchedChainRef.current = { index: optionIndex, spot: spotPrice };
         setChainData(data || []);
+        setMessage({ text: "", type: "" });
       } catch (err) { 
-        setMessage({ text: "Failed to load option chain telemetry.", type: "error" }); 
+        setMessage({ text: getErrorMessage(err, "Failed to load option chain telemetry."), type: "error" }); 
+      } finally {
+        setIsLoadingChain(false);
       }
     };
     fetchChain();
@@ -62,22 +78,30 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   }, [chainData]);
 
-  // Fetch Live Quotes for current active expiry
+  // Fetch Live Quotes for current active expiry (prioritizing strikes nearest ATM)
   const fetchOptionQuotes = async (contracts) => {
     if (!contracts || contracts.length === 0) return;
     setIsFetchingLtp(true);
     try {
-      const items = [];
-      contracts.forEach(c => {
-        if (c.pSymbol) {
-          items.push({ pSymbol: c.pSymbol, exchSeg: c.exchSeg || "nse_fo" });
-        }
-      });
+      const sorted = [...contracts]
+        .filter(c => c.pSymbol)
+        .sort((a, b) => Math.abs((a.strike || 0) - (spotPrice || 0)) - Math.abs((b.strike || 0) - (spotPrice || 0)));
 
-      if (items.length > 0) {
-        const res = await ApiClient.getBatchPrices(items);
+      // Fetch nearest 40 contracts around ATM first so visible rows populate immediately
+      const nearest = sorted.slice(0, 40).map(c => ({ pSymbol: c.pSymbol, exchSeg: c.exchSeg || "nse_fo" }));
+      const rest = sorted.slice(40).map(c => ({ pSymbol: c.pSymbol, exchSeg: c.exchSeg || "nse_fo" }));
+
+      if (nearest.length > 0) {
+        const res = await ApiClient.getBatchPrices(nearest);
         if (res?.prices && Object.keys(res.prices).length > 0) {
           setLtpMap(prev => ({ ...prev, ...res.prices }));
+        }
+      }
+
+      if (rest.length > 0) {
+        const resRest = await ApiClient.getBatchPrices(rest);
+        if (resRest?.prices && Object.keys(resRest.prices).length > 0) {
+          setLtpMap(prev => ({ ...prev, ...resRest.prices }));
         }
       }
     } catch (e) {
@@ -186,7 +210,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         const res = await ApiClient.placeOrder(payload);
         return { id: item.id, status: "SUCCESS", msg: res.message || "Executed" };
       } catch (err) {
-        const errMsg = err?.response?.data?.error || err.message;
+        const errMsg = getErrorMessage(err, "Order failed");
         return { id: item.id, status: "FAILED", msg: errMsg };
       }
     });
@@ -198,8 +222,8 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }));
 
     setIsExecutingBasket(false);
-    const hasFailures = results.some(r => r.status === "FAILED");
-    if (!hasFailures) {
+    const failedLegs = results.filter(r => r.status === "FAILED");
+    if (failedLegs.length === 0) {
       setMessage({ text: "All orders executed successfully!", type: "success" });
       setTimeout(() => {
         setBasket([]);
@@ -207,7 +231,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         if (onOrderPlaced) onOrderPlaced();
       }, 1500);
     } else {
-      setMessage({ text: "Some legs failed execution. Check order details.", type: "error" });
+      setMessage({ text: failedLegs[0].msg || "Some legs failed execution.", type: "error" });
     }
   };
 
@@ -320,6 +344,12 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
         {/* Chain Table with Sticky Header */}
         <div className="chain-table-container">
+          {isLoadingChain && sortedStrikes.length === 0 ? (
+            <div style={{ padding: "48px 16px", textAlign: "center", color: "#94a3b8" }}>
+              <span className="pulse-dot" style={{ width: "10px", height: "10px", margin: "0 auto 10px" }} />
+              <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>Loading {optionIndex} Option Chain...</div>
+            </div>
+          ) : (
           <table className="chain-table">
             <thead>
               <tr>
@@ -402,6 +432,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
               })}
             </tbody>
           </table>
+          )}
         </div>
       </div>
 
@@ -531,9 +562,31 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                     <span>Quantity: <strong style={{ color: "#fff" }}>{(Number(item.lots) || 1) * item.lotSize} shares</strong></span>
                     {item.ltp && <span>LTP: <strong style={{ color: "#34d399" }}>₹{item.ltp}</strong></span>}
                   </div>
+                  {item.status && item.status !== "PENDING" && (
+                    <div style={{
+                      fontSize: "0.75rem",
+                      fontWeight: 700,
+                      padding: "6px 8px",
+                      borderRadius: "6px",
+                      background: item.status === "SUCCESS" ? "rgba(16, 185, 129, 0.14)" : "rgba(239, 68, 68, 0.14)",
+                      border: `1px solid ${item.status === "SUCCESS" ? "rgba(16, 185, 129, 0.35)" : "rgba(239, 68, 68, 0.35)"}`,
+                      color: item.status === "SUCCESS" ? "#34d399" : "#f87171"
+                    }}>
+                      {item.status === "SUCCESS" ? "✓ " : "⚠ "}{item.msg}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
+
+            {message.text && (
+              <div className={`message ${message.type === "success" ? "success" : message.type === "error" ? "error" : ""}`} style={{ marginBottom: "12px" }}>
+                <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>
+                  {message.type === "error" ? "error" : message.type === "success" ? "check_circle" : "info"}
+                </span>
+                <span>{message.text}</span>
+              </div>
+            )}
 
             {/* Execute All Button */}
             <button 
