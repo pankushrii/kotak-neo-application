@@ -373,6 +373,60 @@ app.get("/api/get-ltp", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+app.post("/api/batch-ltp", async (req, res) => {
+  try {
+    const { items = [] } = req.body;
+    const session = getSessionFromReq(req);
+    const headers = sessionHeadersOrThrow(session);
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.json({ success: true, prices: {} });
+    }
+
+    const cleanBaseUrl = session.baseUrl.replace(/\/$/, "");
+    const prices = {};
+
+    // Chunk into blocks of 40 (Kotak allows up to 50)
+    const chunkSize = 40;
+    const chunks = [];
+    for (let i = 0; i < items.length; i += chunkSize) {
+      chunks.push(items.slice(i, i + chunkSize));
+    }
+
+    await Promise.all(
+      chunks.map(async (chunk) => {
+        try {
+          const queryParts = chunk.map((it) => {
+            const sym = typeof it === "string" ? it : it.pSymbol;
+            const exch = (typeof it === "object" && it.exchSeg) ? it.exchSeg : "nse_fo";
+            return `${exch}|${sym}`;
+          });
+
+          const queryString = queryParts.join(",");
+          const fullUrl = `${cleanBaseUrl}/script-details/1.0/quotes/neosymbol/${queryString}/ltp`;
+          const response = await axios.get(fullUrl, { headers, timeout: 6000 });
+          const list = Array.isArray(response.data) ? response.data : (response.data?.data || []);
+
+          list.forEach((q) => {
+            const token = q.exchange_token || q.pSymbol || q.token;
+            const price = parseFloat(q.ltp || q.lastPrice || 0);
+            if (token) {
+              prices[token] = price;
+            }
+          });
+        } catch (err) {
+          console.warn("⚠️ [Batch LTP Chunk Error]:", err.response?.data || err.message);
+        }
+      })
+    );
+
+    res.json({ success: true, prices });
+  } catch (err) {
+    console.error("❌ [Batch LTP Route Error]:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get("/api/positions", async (req, res) => {
   try {
     const session = getSessionFromReq(req);

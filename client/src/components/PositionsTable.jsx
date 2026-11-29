@@ -36,15 +36,20 @@ export function PositionsTable() {
         exchangeSegment: p.exSeg || "nse_fo"
       }));
       const res = await ApiClient.getStrikePrices(tokensPayload);
-      const priceArray = res?.success || res?.data || res || [];
-      
-      const newLtps = {};
-      priceArray.forEach(p => {
-        const tokenKey = p.instrumentToken || p.instrument_token || p.tok;
-        const livePrice = parseFloat(p.ltp || p.last_price || 0);
-        if (tokenKey) newLtps[tokenKey] = livePrice;
-      });
-      setLtps(newLtps);
+      if (res?.prices) {
+        setLtps(prev => ({ ...prev, ...res.prices }));
+      } else {
+        const priceArray = res?.success || res?.data || res || [];
+        const newLtps = {};
+        if (Array.isArray(priceArray)) {
+          priceArray.forEach(p => {
+            const tokenKey = p.instrumentToken || p.instrument_token || p.tok;
+            const livePrice = parseFloat(p.ltp || p.last_price || 0);
+            if (tokenKey) newLtps[tokenKey] = livePrice;
+          });
+        }
+        setLtps(prev => ({ ...prev, ...newLtps }));
+      }
     } catch (err) {
       console.error("Failed to fetch live position prices", err);
     }

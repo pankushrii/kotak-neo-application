@@ -55,6 +55,18 @@ export const ApiClient = {
     return api.get("/get-ltp", { params: { pSymbol, exchange: seg } }).then((r) => r.data);
   },
 
+  getBatchPrices(items) {
+    return api.post("/batch-ltp", { items }).then((r) => r.data);
+  },
+
+  getStrikePrices(tokensPayload) {
+    const formatted = (tokensPayload || []).map(p => ({
+      pSymbol: p.instrumentToken || p.tok || p.pSymbol,
+      exchSeg: p.exchangeSegment || p.exSeg || "nse_fo"
+    }));
+    return api.post("/batch-ltp", { items: formatted }).then((r) => r.data);
+  },
+
   // ⚡ ALGO & LIVE SPOT METHODS
   getSpotPrice(symbol = "NIFTY") {
     return api.get("/algo/spot-price", { params: { symbol } }).then((r) => r.data);

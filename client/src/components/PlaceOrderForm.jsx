@@ -13,6 +13,8 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   const [basket, setBasket] = useState([]);
   const [isExecutingBasket, setIsExecutingBasket] = useState(false);
   const [showBasketSheet, setShowBasketSheet] = useState(false);
+  const [ltpMap, setLtpMap] = useState({});
+  const [isFetchingLtp, setIsFetchingLtp] = useState(false);
 
   const atmRowRef = useRef(null);
 
@@ -60,6 +62,46 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   }, [chainData]);
 
+  // Fetch Live Quotes for current active expiry
+  const fetchOptionQuotes = async (contracts) => {
+    if (!contracts || contracts.length === 0) return;
+    setIsFetchingLtp(true);
+    try {
+      const items = [];
+      contracts.forEach(c => {
+        if (c.pSymbol) {
+          items.push({ pSymbol: c.pSymbol, exchSeg: c.exchSeg || "nse_fo" });
+        }
+      });
+
+      if (items.length > 0) {
+        const res = await ApiClient.getBatchPrices(items);
+        if (res?.prices && Object.keys(res.prices).length > 0) {
+          setLtpMap(prev => ({ ...prev, ...res.prices }));
+        }
+      }
+    } catch (e) {
+      console.warn("LTP batch quote fetch failed:", e.message);
+    } finally {
+      setIsFetchingLtp(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeExpiry || chainData.length === 0) return;
+    const currentExpiryContracts = chainData.filter(
+      item => new Date(item.dateObj).getTime() === activeExpiry
+    );
+    fetchOptionQuotes(currentExpiryContracts);
+
+    // Auto-refresh prices every 6 seconds
+    const interval = setInterval(() => {
+      fetchOptionQuotes(currentExpiryContracts);
+    }, 6000);
+
+    return () => clearInterval(interval);
+  }, [activeExpiry, chainData]);
+
   // Auto-scroll to ATM Strike on open
   useEffect(() => {
     if (atmRowRef.current) {
@@ -78,6 +120,8 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
     const legId = Date.now().toString() + Math.random().toString(36).substring(2, 5);
 
+    const contractLtp = ltpMap[contract.pSymbol] !== undefined ? ltpMap[contract.pSymbol] : (contract.ltp || null);
+
     const newLeg = {
       id: legId,
       trading_symbol: contract.trdSymbol,
@@ -89,14 +133,14 @@ export function PlaceOrderForm({ onOrderPlaced }) {
       lots: "1",                        
       lotSize: lotSize,
       priceType: "MKT",
-      price: contract.ltp || "", 
-      ltp: contract.ltp || null,
+      price: contractLtp || "", 
+      ltp: contractLtp,
       status: "PENDING"
     };
 
     setBasket(prev => [...prev, newLeg]);
 
-    if (contract.pSymbol) {
+    if (contract.pSymbol && !contractLtp) {
       try {
         const res = await ApiClient.getPrice(contract.pSymbol, contract.exchSeg || "nse_fo");
         const fetchedLtp = res?.success?.[0]?.ltp || res?.data?.[0]?.ltp || res?.[0]?.ltp;
@@ -225,8 +269,16 @@ export function PlaceOrderForm({ onOrderPlaced }) {
               </div>
             </div>
             <button
-              onClick={() => fetchRealTimeSpot(optionIndex)}
-              disabled={isFetchingSpot}
+              onClick={() => {
+                fetchRealTimeSpot(optionIndex);
+                if (activeExpiry && chainData.length > 0) {
+                  const currentExpiryContracts = chainData.filter(
+                    item => new Date(item.dateObj).getTime() === activeExpiry
+                  );
+                  fetchOptionQuotes(currentExpiryContracts);
+                }
+              }}
+              disabled={isFetchingSpot || isFetchingLtp}
               style={{
                 background: "rgba(255,255,255,0.05)",
                 border: "1px solid rgba(255,255,255,0.1)",
@@ -238,9 +290,9 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                 alignItems: "center",
                 justifyContent: "center"
               }}
-              title="Sync Spot Price"
+              title="Sync Spot & Option Chain Prices"
             >
-              <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>refresh</span>
+              <span className={`material-symbols-outlined ${isFetchingSpot || isFetchingLtp ? "animate-spin" : ""}`} style={{ fontSize: "16px" }}>refresh</span>
             </button>
           </div>
         </div>
@@ -282,6 +334,9 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                 const ceSelected = basket.some(b => b.trading_symbol === sObj.CE?.trdSymbol);
                 const peSelected = basket.some(b => b.trading_symbol === sObj.PE?.trdSymbol);
 
+                const cePrice = sObj.CE ? (ltpMap[sObj.CE.pSymbol] !== undefined ? ltpMap[sObj.CE.pSymbol] : sObj.CE.ltp) : null;
+                const pePrice = sObj.PE ? (ltpMap[sObj.PE.pSymbol] !== undefined ? ltpMap[sObj.PE.pSymbol] : sObj.PE.ltp) : null;
+
                 return (
                   <tr 
                     key={sObj.strike} 
@@ -300,10 +355,10 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                       }}
                     >
                       {sObj.CE ? (
-                        <div style={{ display: "flex", justifyContent: "space-between", padding: "0 6px" }}>
-                          <span style={{ fontSize: "0.7rem", color: ceSelected ? "#fff" : "#64748b" }}>CE</span>
-                          <span style={{ fontWeight: 800, color: ceSelected ? "#fff" : "#34d399" }}>
-                            ₹{sObj.CE.ltp !== undefined ? sObj.CE.ltp : "—"}
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0 6px" }}>
+                          <span style={{ fontSize: "0.68rem", color: ceSelected ? "#fff" : "#64748b" }}>CE</span>
+                          <span style={{ fontWeight: 800, color: ceSelected ? "#fff" : "#34d399", fontFamily: "JetBrains Mono, monospace" }}>
+                            {cePrice !== null && cePrice !== undefined ? `₹${Number(cePrice).toFixed(2)}` : (isFetchingLtp ? "..." : "—")}
                           </span>
                         </div>
                       ) : "—"}
@@ -334,11 +389,11 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                       }}
                     >
                       {sObj.PE ? (
-                        <div style={{ display: "flex", justifyContent: "space-between", padding: "0 6px" }}>
-                          <span style={{ fontWeight: 800, color: peSelected ? "#fff" : "#f87171" }}>
-                            ₹{sObj.PE.ltp !== undefined ? sObj.PE.ltp : "—"}
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0 6px" }}>
+                          <span style={{ fontWeight: 800, color: peSelected ? "#fff" : "#f87171", fontFamily: "JetBrains Mono, monospace" }}>
+                            {pePrice !== null && pePrice !== undefined ? `₹${Number(pePrice).toFixed(2)}` : (isFetchingLtp ? "..." : "—")}
                           </span>
-                          <span style={{ fontSize: "0.7rem", color: peSelected ? "#fff" : "#64748b" }}>PE</span>
+                          <span style={{ fontSize: "0.68rem", color: peSelected ? "#fff" : "#64748b" }}>PE</span>
                         </div>
                       ) : "—"}
                     </td>
