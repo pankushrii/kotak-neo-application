@@ -160,9 +160,12 @@ export function LoginPanel({ onLoggedIn }) {
             </div>
             <input
               type="password"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete="current-password"
               required
               value={mpin}
-              onChange={(e) => setMpin(e.target.value)}
+              onChange={(e) => setMpin(e.target.value.replace(/\D/g, "").slice(0, 6))}
               placeholder="••••••"
               maxLength="6"
               style={{
@@ -182,10 +185,13 @@ export function LoginPanel({ onLoggedIn }) {
               <span style={{ fontSize: '0.7rem', color: '#64748b' }}>Time-based OTP</span>
             </div>
             <input
-              type="text"
+              type="tel"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete="one-time-code"
               required
               value={totp}
-              onChange={(e) => setTotp(e.target.value)}
+              onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").slice(0, 6))}
               placeholder="123456"
               maxLength="6"
               style={{
