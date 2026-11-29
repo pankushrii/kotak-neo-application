@@ -190,43 +190,54 @@ async function getNativeOptionChain({ symbol = "NIFTY", expiry = "", count = 40,
 }
 
 /**
- * Batch LTP quotes (up to 50 instruments per Kotak request).
+ * Batch LTP quotes (up to 50 instruments per Kotak request, with fallback on 400).
  */
 async function getBatchLtp(items, session) {
   if (!Array.isArray(items) || items.length === 0) return {};
+
+  const validItems = items
+    .map((it) => {
+      const pSymbol = String(typeof it === "string" ? it : it?.pSymbol || "").trim();
+      const exchSeg = String((typeof it === "object" && it?.exchSeg) ? it.exchSeg : "nse_fo").trim();
+      return { pSymbol, exchSeg };
+    })
+    .filter((it) => it.pSymbol && it.pSymbol !== "undefined" && it.pSymbol !== "null");
+
+  if (validItems.length === 0) return {};
 
   const baseUrl = getBaseUrl(session);
   const headers = getAuthHeaders(session);
   const prices = {};
 
+  const fetchChunk = async (chunk) => {
+    const query = chunk.map((it) => `${it.exchSeg}|${encodeURIComponent(it.pSymbol)}`).join(",");
+    const url = `${baseUrl}/script-details/1.0/quotes/neosymbol/${query}/ltp`;
+    const res = await directClient.get(url, { headers });
+    const list = Array.isArray(res.data) ? res.data : res.data?.data || [];
+    list.forEach((q) => {
+      const token = q.exchange_token || q.pSymbol || q.token;
+      const ltp = parseFloat(q.ltp || q.lastPrice || 0);
+      if (token) prices[token] = ltp;
+    });
+  };
+
   const chunkSize = 50;
   const chunks = [];
-  for (let i = 0; i < items.length; i += chunkSize) {
-    chunks.push(items.slice(i, i + chunkSize));
+  for (let i = 0; i < validItems.length; i += chunkSize) {
+    chunks.push(validItems.slice(i, i + chunkSize));
   }
 
   await Promise.all(
     chunks.map(async (chunk) => {
       try {
-        const query = chunk
-          .map((it) => {
-            const sym = typeof it === "string" ? it : it.pSymbol;
-            const exch = typeof it === "object" && it.exchSeg ? it.exchSeg : "nse_fo";
-            return `${exch}|${sym}`;
-          })
-          .join(",");
-
-        const url = `${baseUrl}/script-details/1.0/quotes/neosymbol/${query}/ltp`;
-        const res = await directClient.get(url, { headers });
-        const list = Array.isArray(res.data) ? res.data : res.data?.data || [];
-
-        list.forEach((q) => {
-          const token = q.exchange_token || q.pSymbol || q.token;
-          const ltp = parseFloat(q.ltp || q.lastPrice || 0);
-          if (token) prices[token] = ltp;
-        });
+        await fetchChunk(chunk);
       } catch (err) {
-        console.warn("⚠️ [Batch LTP Chunk Error]:", err.message);
+        // If batch fails (e.g. one invalid/expired token in chunk -> 400), fall back individually
+        if (chunk.length > 1) {
+          await Promise.allSettled(chunk.map((single) => fetchChunk([single])));
+        } else {
+          console.warn("⚠️ [Batch LTP Item Error]:", chunk[0], err.response?.data || err.message);
+        }
       }
     })
   );
