@@ -136,9 +136,15 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   const handleChainClick = async (contract, defaultSide = "BUY") => {
     if (!contract) return;
 
-    const exists = basket.some(item => item.trading_symbol === contract.trdSymbol);
-    if (exists) {
-      setBasket(prev => prev.filter(item => item.trading_symbol !== contract.trdSymbol));
+    const existing = basket.find(item => item.trading_symbol === contract.trdSymbol);
+    if (existing) {
+      if (existing.side === defaultSide) {
+        setBasket(prev => prev.filter(item => item.trading_symbol !== contract.trdSymbol));
+      } else {
+        setBasket(prev => prev.map(item =>
+          item.trading_symbol === contract.trdSymbol ? { ...item, side: defaultSide } : item
+        ));
+      }
       return;
     }
 
@@ -361,11 +367,31 @@ export function PlaceOrderForm({ onOrderPlaced }) {
             <tbody>
               {sortedStrikes.map((sObj) => {
                 const isAtm = sObj.strike === atmStrike;
-                const ceSelected = basket.some(b => b.trading_symbol === sObj.CE?.trdSymbol);
-                const peSelected = basket.some(b => b.trading_symbol === sObj.PE?.trdSymbol);
+                const ceLeg = basket.find(b => b.trading_symbol === sObj.CE?.trdSymbol);
+                const peLeg = basket.find(b => b.trading_symbol === sObj.PE?.trdSymbol);
 
                 const cePrice = sObj.CE ? (ltpMap[sObj.CE.pSymbol] !== undefined ? ltpMap[sObj.CE.pSymbol] : sObj.CE.ltp) : null;
                 const pePrice = sObj.PE ? (ltpMap[sObj.PE.pSymbol] !== undefined ? ltpMap[sObj.PE.pSymbol] : sObj.PE.ltp) : null;
+
+                const actionBtnStyle = (active, type) => ({
+                  width: "26px",
+                  height: "26px",
+                  borderRadius: "5px",
+                  border: active
+                    ? "none"
+                    : `1px solid ${type === "BUY" ? "rgba(59, 130, 246, 0.45)" : "rgba(249, 115, 22, 0.45)"}`,
+                  background: active
+                    ? (type === "BUY" ? "#3b82f6" : "#f97316")
+                    : (type === "BUY" ? "rgba(59, 130, 246, 0.14)" : "rgba(249, 115, 22, 0.14)"),
+                  color: active ? "#fff" : (type === "BUY" ? "#60a5fa" : "#fb923c"),
+                  fontWeight: 800,
+                  fontSize: "0.72rem",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  boxShadow: active ? `0 0 8px ${type === "BUY" ? "rgba(59,130,246,0.5)" : "rgba(249,115,22,0.5)"}` : "none"
+                });
 
                 return (
                   <tr 
@@ -376,18 +402,37 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                       borderBottom: "1px solid rgba(255,255,255,0.04)"
                     }}
                   >
-                    {/* CE Tap Target */}
+                    {/* CE Cell with Direct B / S Buttons */}
                     <td 
-                      className={`trade-cell ${ceSelected ? "selected" : ""}`}
-                      onClick={() => handleChainClick(sObj.CE, "BUY")}
+                      className="trade-cell"
                       style={{
-                        background: ceSelected ? undefined : sObj.strike < (spotPrice || 0) ? "rgba(16, 185, 129, 0.05)" : "transparent"
+                        padding: "8px 6px",
+                        background: ceLeg
+                          ? (ceLeg.side === "BUY" ? "rgba(59, 130, 246, 0.16)" : "rgba(249, 115, 22, 0.16)")
+                          : (sObj.strike < (spotPrice || 0) ? "rgba(16, 185, 129, 0.05)" : "transparent")
                       }}
                     >
                       {sObj.CE ? (
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0 6px" }}>
-                          <span style={{ fontSize: "0.68rem", color: ceSelected ? "#fff" : "#64748b" }}>CE</span>
-                          <span style={{ fontWeight: 800, color: ceSelected ? "#fff" : "#34d399", fontFamily: "JetBrains Mono, monospace" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "4px" }}>
+                          <div style={{ display: "flex", gap: "4px" }}>
+                            <button
+                              type="button"
+                              onClick={() => handleChainClick(sObj.CE, "BUY")}
+                              style={actionBtnStyle(ceLeg?.side === "BUY", "BUY")}
+                              title={`Buy ${sObj.strike} CE`}
+                            >
+                              B
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleChainClick(sObj.CE, "SELL")}
+                              style={actionBtnStyle(ceLeg?.side === "SELL", "SELL")}
+                              title={`Sell ${sObj.strike} CE`}
+                            >
+                              S
+                            </button>
+                          </div>
+                          <span style={{ fontWeight: 800, fontSize: "0.82rem", color: ceLeg ? "#fff" : "#34d399", fontFamily: "JetBrains Mono, monospace" }}>
                             {cePrice !== null && cePrice !== undefined ? `₹${Number(cePrice).toFixed(2)}` : (isFetchingLtp ? "..." : "—")}
                           </span>
                         </div>
@@ -396,6 +441,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
 
                     {/* Central Strike Pillar */}
                     <td className="strike-cell" style={{
+                      padding: "8px 4px",
                       color: isAtm ? "#60a5fa" : "#fff",
                       borderTop: isAtm ? "1px solid #3b82f6" : undefined,
                       borderBottom: isAtm ? "1px solid #3b82f6" : undefined
@@ -403,27 +449,46 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                       <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
                         <span>{sObj.strike}</span>
                         {isAtm && (
-                          <span style={{ fontSize: "0.6rem", background: "#3b82f6", color: "#fff", padding: "1px 4px", borderRadius: "3px", fontWeight: 900, marginTop: "2px" }}>
-                            ATM
+                          <span style={{ fontSize: "0.58rem", background: "#3b82f6", color: "#fff", padding: "1px 5px", borderRadius: "4px", fontWeight: 900, marginTop: "2px", whiteSpace: "nowrap" }}>
+                            ATM {spotPrice ? `· ${Number(spotPrice).toFixed(0)}` : ""}
                           </span>
                         )}
                       </div>
                     </td>
 
-                    {/* PE Tap Target */}
+                    {/* PE Cell with Direct B / S Buttons */}
                     <td 
-                      className={`trade-cell ${peSelected ? "selected" : ""}`}
-                      onClick={() => handleChainClick(sObj.PE, "BUY")}
+                      className="trade-cell"
                       style={{
-                        background: peSelected ? undefined : sObj.strike > (spotPrice || 0) ? "rgba(239, 68, 68, 0.05)" : "transparent"
+                        padding: "8px 6px",
+                        background: peLeg
+                          ? (peLeg.side === "BUY" ? "rgba(59, 130, 246, 0.16)" : "rgba(249, 115, 22, 0.16)")
+                          : (sObj.strike > (spotPrice || 0) ? "rgba(239, 68, 68, 0.05)" : "transparent")
                       }}
                     >
                       {sObj.PE ? (
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0 6px" }}>
-                          <span style={{ fontWeight: 800, color: peSelected ? "#fff" : "#f87171", fontFamily: "JetBrains Mono, monospace" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "4px" }}>
+                          <span style={{ fontWeight: 800, fontSize: "0.82rem", color: peLeg ? "#fff" : "#f87171", fontFamily: "JetBrains Mono, monospace" }}>
                             {pePrice !== null && pePrice !== undefined ? `₹${Number(pePrice).toFixed(2)}` : (isFetchingLtp ? "..." : "—")}
                           </span>
-                          <span style={{ fontSize: "0.68rem", color: peSelected ? "#fff" : "#64748b" }}>PE</span>
+                          <div style={{ display: "flex", gap: "4px" }}>
+                            <button
+                              type="button"
+                              onClick={() => handleChainClick(sObj.PE, "BUY")}
+                              style={actionBtnStyle(peLeg?.side === "BUY", "BUY")}
+                              title={`Buy ${sObj.strike} PE`}
+                            >
+                              B
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleChainClick(sObj.PE, "SELL")}
+                              style={actionBtnStyle(peLeg?.side === "SELL", "SELL")}
+                              title={`Sell ${sObj.strike} PE`}
+                            >
+                              S
+                            </button>
+                          </div>
                         </div>
                       ) : "—"}
                     </td>
