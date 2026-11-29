@@ -10,10 +10,9 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   const [activeExpiry, setActiveExpiry] = useState(null); 
   const [message, setMessage] = useState({ text: "", type: "" }); 
 
-  // Multi-select Basket State
   const [basket, setBasket] = useState([]);
   const [isExecutingBasket, setIsExecutingBasket] = useState(false);
-  const [showMobileBasket, setShowMobileBasket] = useState(false);
+  const [showBasketSheet, setShowBasketSheet] = useState(false);
 
   const atmRowRef = useRef(null);
 
@@ -33,7 +32,10 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   };
 
-  useEffect(() => { fetchRealTimeSpot(optionIndex); }, [optionIndex]);
+  useEffect(() => { 
+    fetchRealTimeSpot(optionIndex); 
+    setLotSize(optionIndex === "NIFTY" ? 65 : 20);
+  }, [optionIndex]);
 
   // Fetch Option Chain
   useEffect(() => {
@@ -43,7 +45,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         const data = await ApiClient.getOptionChain(optionIndex, spotPrice);
         setChainData(data || []);
       } catch (err) { 
-        setMessage({ text: "Failed to load option chain.", type: "error" }); 
+        setMessage({ text: "Failed to load option chain telemetry.", type: "error" }); 
       }
     };
     fetchChain();
@@ -58,7 +60,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     }
   }, [chainData]);
 
-  // Auto-scroll to ATM Strike
+  // Auto-scroll to ATM Strike on open
   useEffect(() => {
     if (atmRowRef.current) {
       atmRowRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -123,7 +125,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   const executeBasket = async () => {
     if (basket.length === 0) return;
     setIsExecutingBasket(true);
-    setMessage({ text: `Executing ${basket.length} orders...`, type: "info" });
+    setMessage({ text: `Submitting ${basket.length} leg orders to broker...`, type: "info" });
 
     const executionPromises = basket.map(async (item) => {
       try {
@@ -135,211 +137,318 @@ export function PlaceOrderForm({ onOrderPlaced }) {
           side: item.side,
           product: "NRML",
           priceType: item.priceType,
-          price: item.priceType === "MKT" ? 0 : Number(item.price || item.ltp || 0)
+          price: item.priceType === "MKT" ? 0 : Number(item.price)
         };
         const res = await ApiClient.placeOrder(payload);
-        return { id: item.id, success: true, res };
+        return { id: item.id, status: "SUCCESS", msg: res.message || "Executed" };
       } catch (err) {
-        return { id: item.id, success: false, error: err?.response?.data?.error || err.message };
+        const errMsg = err?.response?.data?.error || err.message;
+        return { id: item.id, status: "FAILED", msg: errMsg };
       }
     });
 
-    const results = await Promise.allSettled(executionPromises);
-    let successCount = 0;
+    const results = await Promise.all(executionPromises);
+    setBasket(prev => prev.map(item => {
+      const match = results.find(r => r.id === item.id);
+      return match ? { ...item, status: match.status, msg: match.msg } : item;
+    }));
 
-    const updatedBasket = basket.map((item, index) => {
-      const result = results[index].value;
-      if (result.success) {
-        successCount++;
-        return { ...item, status: "SUCCESS", msg: "Confirmed" };
-      } else {
-        return { ...item, status: "ERROR", msg: result.error };
-      }
-    });
-
-    setBasket(updatedBasket);
     setIsExecutingBasket(false);
-
-    if (successCount === basket.length) {
-      setMessage({ text: `All ${successCount} orders placed successfully!`, type: "success" });
+    const hasFailures = results.some(r => r.status === "FAILED");
+    if (!hasFailures) {
+      setMessage({ text: "All orders executed successfully!", type: "success" });
+      setTimeout(() => {
+        setBasket([]);
+        setShowBasketSheet(false);
+        if (onOrderPlaced) onOrderPlaced();
+      }, 1500);
     } else {
-      setMessage({ text: `Partial execution. Check basket for details.`, type: "error" });
+      setMessage({ text: "Some legs failed execution. Check order details.", type: "error" });
     }
-
-    if (successCount > 0 && onOrderPlaced) onOrderPlaced();
   };
 
-  const getStructuredChain = (data, selectedExpiry) => {
-    if (!selectedExpiry) return [];
-    const filteredByDate = data.filter(opt => new Date(opt.dateObj).getTime() === selectedExpiry);
-    const grouped = {};
-    filteredByDate.forEach((opt) => {
-      if (!grouped[opt.strike]) grouped[opt.strike] = { strike: opt.strike };
-      if (opt.type === "CE") grouped[opt.strike].CE = opt;
-      if (opt.type === "PE") grouped[opt.strike].PE = opt;
-    });
-    return Object.values(grouped).sort((a, b) => a.strike - b.strike);
-  };
+  // Group and structure Chain
+  const filteredChain = chainData.filter(item => new Date(item.dateObj).getTime() === activeExpiry);
+  const strikesMap = {};
+  filteredChain.forEach(item => {
+    if (!strikesMap[item.strike]) strikesMap[item.strike] = { strike: item.strike };
+    if (item.type === "CE") strikesMap[item.strike].CE = item;
+    if (item.type === "PE") strikesMap[item.strike].PE = item;
+  });
+  const sortedStrikes = Object.values(strikesMap).sort((a, b) => a.strike - b.strike);
 
-  const structuredChain = getStructuredChain(chainData, activeExpiry);
-  let closestAtmStrike = null;
-  if (structuredChain.length > 0 && spotPrice) {
-    closestAtmStrike = structuredChain.reduce((prev, curr) => {
-      return Math.abs(curr.strike - spotPrice) < Math.abs(prev.strike - spotPrice) ? curr : prev;
-    })?.strike;
-  }
+  const getAtmStrike = () => {
+    if (!spotPrice || sortedStrikes.length === 0) return null;
+    return sortedStrikes.reduce((prev, curr) => 
+      Math.abs(curr.strike - spotPrice) < Math.abs(prev.strike - spotPrice) ? curr : prev
+    ).strike;
+  };
+  const atmStrike = getAtmStrike();
+
+  const uniqueExpiries = [...new Set(chainData.map(o => new Date(o.dateObj).getTime()))].sort((a, b) => a - b);
 
   return (
-    <div className="desktop-split">
+    <div style={{ paddingBottom: basket.length > 0 ? "80px" : "10px" }}>
       
-      {/* LEFT COLUMN: OPTION CHAIN SELECTION */}
-      <div className="card">
-        <div className="card-head">
-          <h2>Option Chain</h2>
-          <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Tap CE / PE to select</span>
-        </div>
-
-        <div className="form-grid">
-          {/* Index & Spot Price Controls */}
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <div className="form-row" style={{ flex: 1 }}>
-              <label>Index</label>
-              <select value={optionIndex} onChange={(e) => { 
-                const sel = e.target.value; 
-                setOptionIndex(sel);
-                if (sel === "BANKNIFTY") { setLotSize(30); }
-                else if (sel === "SENSEX") { setLotSize(20); }
-                else { setLotSize(65); }
-              }}>
-                <option value="NIFTY">NIFTY</option>
-                <option value="BANKNIFTY">BANKNIFTY</option>
-                <option value="SENSEX">SENSEX</option>
-              </select>
-            </div>
-
-            <div className="form-row" style={{ flex: 1 }}>
-              <label style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Spot Price</span>
-                <span onClick={() => fetchRealTimeSpot(optionIndex)} style={{ color: '#3b82f6', cursor: 'pointer', fontSize: '0.7rem' }}>
-                  {isFetchingSpot ? "↻ Sync..." : "↻ Sync"}
-                </span>
-              </label>
-              <input 
-                type="number" 
-                value={spotPrice} 
-                onChange={(e) => setSpotPrice(Number(e.target.value))} 
-                placeholder={isFetchingSpot ? "Syncing..." : "Spot"}
-              />
-            </div>
+      {/* COMPACT SPOT & TICKER CARD */}
+      <div className="card" style={{ padding: "12px 14px", marginBottom: "10px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          
+          {/* Index Selector Tabs */}
+          <div style={{ display: "flex", gap: "6px" }}>
+            {["NIFTY", "BANKNIFTY", "SENSEX"].map(idx => (
+              <button
+                key={idx}
+                onClick={() => setOptionIndex(idx)}
+                style={{
+                  background: optionIndex === idx ? "linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)" : "rgba(255,255,255,0.05)",
+                  color: optionIndex === idx ? "#fff" : "#94a3b8",
+                  border: optionIndex === idx ? "1px solid #3b82f6" : "1px solid rgba(255,255,255,0.08)",
+                  borderRadius: "8px",
+                  padding: "6px 12px",
+                  fontSize: "0.78rem",
+                  fontWeight: 800,
+                  fontFamily: "JetBrains Mono, monospace"
+                }}
+              >
+                {idx}
+              </button>
+            ))}
           </div>
 
-          {/* Option Chain Display */}
-          <div className="option-chain-ui">
-            <div className="expiry-tabs">
-              {[...new Set(chainData.map(o => new Date(o.dateObj).getTime()))].map((timestamp) => {
-                const dateStr = new Date(timestamp).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
-                return (
-                  <button key={timestamp} className={`tab-btn ${activeExpiry === timestamp ? "active" : ""}`} onClick={() => setActiveExpiry(timestamp)}>
-                    {dateStr}
-                  </button>
-                );
-              })}
+          {/* Real-time Spot Telemetry */}
+          <div style={{ textAlign: "right", display: "flex", alignItems: "center", gap: "8px" }}>
+            <div>
+              <div style={{ fontSize: "0.65rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>SPOT</div>
+              <div style={{ fontSize: "1.05rem", fontWeight: 900, color: "#34d399", fontFamily: "JetBrains Mono, monospace" }}>
+                {isFetchingSpot ? "..." : spotPrice ? `₹${Number(spotPrice).toFixed(1)}` : "—"}
+              </div>
             </div>
-
-            <div className="chain-table-container">
-              <table className="chain-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '35%' }}>CALLS (CE)</th>
-                    <th style={{ width: '30%' }}>STRIKE</th>
-                    <th style={{ width: '35%' }}>PUTS (PE)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {structuredChain.map((row) => {
-                    const isCeSelected = basket.some(b => b.trading_symbol === row.CE?.trdSymbol);
-                    const isPeSelected = basket.some(b => b.trading_symbol === row.PE?.trdSymbol);
-                    const isAtm = row.strike === closestAtmStrike;
-
-                    return (
-                      <tr 
-                        key={row.strike} 
-                        ref={isAtm ? atmRowRef : null}
-                        style={{ background: isAtm ? 'rgba(59, 130, 246, 0.15)' : 'transparent' }}
-                      >
-                        <td 
-                          className={`trade-cell ${isCeSelected ? "selected" : ""}`} 
-                          onClick={() => handleChainClick(row.CE)}
-                        >
-                          {row.CE ? (isCeSelected ? "✓ CE" : "CE") : "-"}
-                        </td>
-                        <td className="strike-cell">
-                          {row.strike}
-                          {isAtm && <span style={{ fontSize: '0.6rem', color: '#3b82f6', display: 'block' }}>ATM</span>}
-                        </td>
-                        <td 
-                          className={`trade-cell ${isPeSelected ? "selected" : ""}`} 
-                          onClick={() => handleChainClick(row.PE)}
-                        >
-                          {row.PE ? (isPeSelected ? "✓ PE" : "PE") : "-"}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <button
+              onClick={() => fetchRealTimeSpot(optionIndex)}
+              disabled={isFetchingSpot}
+              style={{
+                background: "rgba(255,255,255,0.05)",
+                border: "1px solid rgba(255,255,255,0.1)",
+                color: "#94a3b8",
+                width: "32px",
+                height: "32px",
+                borderRadius: "8px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center"
+              }}
+              title="Sync Spot Price"
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>refresh</span>
+            </button>
           </div>
         </div>
       </div>
 
-      {/* RIGHT COLUMN: MULTI-LEG EDITABLE BASKET */}
-      <div className={`card ${showMobileBasket ? 'mobile-basket-open' : ''}`}>
-        <div className="card-head">
-          <h2>Basket ({basket.length})</h2>
-          {basket.length > 0 && (
-            <button onClick={() => setBasket([])} style={{ background: 'transparent', color: '#ef4444', border: 'none', cursor: 'pointer' }}>Clear All</button>
-          )}
+      {/* OPTION CHAIN TABLE (OPTIMIZED FOR 100% THUMB TAP) */}
+      <div className="option-chain-ui">
+        
+        {/* Expiry Date Horizontal Scroller */}
+        <div className="expiry-tabs">
+          {uniqueExpiries.map(timestamp => {
+            const dateStr = new Date(timestamp).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+            const isActive = activeExpiry === timestamp;
+            return (
+              <button
+                key={timestamp}
+                className={`tab-btn ${isActive ? "active" : ""}`}
+                onClick={() => setActiveExpiry(timestamp)}
+              >
+                {dateStr}
+              </button>
+            );
+          })}
         </div>
 
-        {basket.length === 0 ? (
-          <div style={{ padding: '30px 10px', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
-            Tap any CE or PE strikes from the chain to add them to your basket.
-          </div>
-        ) : (
-          <div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '350px', overflowY: 'auto' }}>
-              {basket.map((item) => {
-                const currentLots = Number(item.lots) || 1;
+        {/* Chain Table with Sticky Header */}
+        <div className="chain-table-container">
+          <table className="chain-table">
+            <thead>
+              <tr>
+                <th style={{ color: "#34d399", width: "36%" }}>CALLS (CE)</th>
+                <th style={{ color: "#f8fafc", width: "28%" }}>STRIKE</th>
+                <th style={{ color: "#f87171", width: "36%" }}>PUTS (PE)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sortedStrikes.map((sObj) => {
+                const isAtm = sObj.strike === atmStrike;
+                const ceSelected = basket.some(b => b.trading_symbol === sObj.CE?.trdSymbol);
+                const peSelected = basket.some(b => b.trading_symbol === sObj.PE?.trdSymbol);
 
                 return (
-                  <div 
-                    key={item.id} 
-                    style={{ 
-                      background: '#141c2e', 
-                      padding: '10px', 
-                      borderRadius: '6px', 
-                      border: '1px solid rgba(255,255,255,0.08)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '8px'
+                  <tr 
+                    key={sObj.strike} 
+                    ref={isAtm ? atmRowRef : null}
+                    style={{
+                      background: isAtm ? "rgba(59, 130, 246, 0.12)" : "transparent",
+                      borderBottom: "1px solid rgba(255,255,255,0.04)"
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: '0.85rem' }}>{item.trading_symbol.replace(/^[A-Z]+\d+/, "")}</strong>
-                      <button onClick={() => removeFromBasket(item.id)} style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: '1rem' }}>✕</button>
+                    {/* CE Tap Target */}
+                    <td 
+                      className={`trade-cell ${ceSelected ? "selected" : ""}`}
+                      onClick={() => handleChainClick(sObj.CE, "BUY")}
+                      style={{
+                        background: ceSelected ? undefined : sObj.strike < (spotPrice || 0) ? "rgba(16, 185, 129, 0.05)" : "transparent"
+                      }}
+                    >
+                      {sObj.CE ? (
+                        <div style={{ display: "flex", justifyContent: "space-between", padding: "0 6px" }}>
+                          <span style={{ fontSize: "0.7rem", color: ceSelected ? "#fff" : "#64748b" }}>CE</span>
+                          <span style={{ fontWeight: 800, color: ceSelected ? "#fff" : "#34d399" }}>
+                            ₹{sObj.CE.ltp !== undefined ? sObj.CE.ltp : "—"}
+                          </span>
+                        </div>
+                      ) : "—"}
+                    </td>
+
+                    {/* Central Strike Pillar */}
+                    <td className="strike-cell" style={{
+                      color: isAtm ? "#60a5fa" : "#fff",
+                      borderTop: isAtm ? "1px solid #3b82f6" : undefined,
+                      borderBottom: isAtm ? "1px solid #3b82f6" : undefined
+                    }}>
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+                        <span>{sObj.strike}</span>
+                        {isAtm && (
+                          <span style={{ fontSize: "0.6rem", background: "#3b82f6", color: "#fff", padding: "1px 4px", borderRadius: "3px", fontWeight: 900, marginTop: "2px" }}>
+                            ATM
+                          </span>
+                        )}
+                      </div>
+                    </td>
+
+                    {/* PE Tap Target */}
+                    <td 
+                      className={`trade-cell ${peSelected ? "selected" : ""}`}
+                      onClick={() => handleChainClick(sObj.PE, "BUY")}
+                      style={{
+                        background: peSelected ? undefined : sObj.strike > (spotPrice || 0) ? "rgba(239, 68, 68, 0.05)" : "transparent"
+                      }}
+                    >
+                      {sObj.PE ? (
+                        <div style={{ display: "flex", justifyContent: "space-between", padding: "0 6px" }}>
+                          <span style={{ fontWeight: 800, color: peSelected ? "#fff" : "#f87171" }}>
+                            ₹{sObj.PE.ltp !== undefined ? sObj.PE.ltp : "—"}
+                          </span>
+                          <span style={{ fontSize: "0.7rem", color: peSelected ? "#fff" : "#64748b" }}>PE</span>
+                        </div>
+                      ) : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* STICKY FAST-ORDER FLOATING PILL */}
+      {basket.length > 0 && !showBasketSheet && (
+        <div className="mobile-basket-bar" onClick={() => setShowBasketSheet(true)}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <span className="material-symbols-outlined" style={{ fontSize: "20px" }}>shopping_bag</span>
+            <span>{basket.length} {basket.length === 1 ? "LEG SELECTED" : "LEGS SELECTED"}</span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+            <span>CONFIG & EXECUTE</span>
+            <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>arrow_forward</span>
+          </div>
+        </div>
+      )}
+
+      {/* MOBILE BOTTOM SHEET FOR BASKET ORDER CONFIRMATION */}
+      {showBasketSheet && (
+        <div style={{
+          position: "fixed",
+          inset: 0,
+          background: "rgba(0,0,0,0.75)",
+          backdropFilter: "blur(4px)",
+          zIndex: 2000,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "flex-end"
+        }} onClick={() => setShowBasketSheet(false)}>
+          
+          <div style={{
+            background: "#0d1424",
+            borderTop: "1px solid rgba(255,255,255,0.12)",
+            borderTopLeftRadius: "20px",
+            borderTopRightRadius: "20px",
+            padding: "18px",
+            paddingBottom: "max(24px, env(safe-area-inset-bottom))",
+            maxHeight: "85vh",
+            overflowY: "auto",
+            boxShadow: "0 -10px 40px rgba(0,0,0,0.8)"
+          }} onClick={e => e.stopPropagation()}>
+            
+            {/* Grabber Bar */}
+            <div style={{ width: "40px", height: "4px", background: "rgba(255,255,255,0.2)", borderRadius: "2px", margin: "0 auto 14px" }} />
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span className="material-symbols-outlined" style={{ color: "#34d399", fontSize: "22px" }}>check_circle</span>
+                <h3 style={{ fontSize: "1.1rem", fontWeight: 800, color: "#fff" }}>Configure Basket ({basket.length})</h3>
+              </div>
+              <button 
+                onClick={() => setShowBasketSheet(false)}
+                style={{ background: "none", border: "none", color: "#94a3b8", fontSize: "20px" }}
+              >✕</button>
+            </div>
+
+            {/* Basket Legs List */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "16px" }}>
+              {basket.map(item => (
+                <div 
+                  key={item.id} 
+                  style={{ 
+                    background: "#121a2c", 
+                    padding: "12px", 
+                    borderRadius: "10px", 
+                    border: "1px solid rgba(255,255,255,0.08)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px"
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                      <span style={{ 
+                        background: item.side === "BUY" ? "rgba(16, 185, 129, 0.15)" : "rgba(239, 68, 68, 0.15)",
+                        color: item.side === "BUY" ? "#34d399" : "#f87171",
+                        fontSize: "0.7rem", fontWeight: 900, padding: "2px 6px", borderRadius: "4px"
+                      }}>
+                        {item.side}
+                      </span>
+                      <strong style={{ fontSize: "0.95rem", color: "#fff", fontFamily: "JetBrains Mono, monospace" }}>
+                        {item.trading_symbol}
+                      </strong>
                     </div>
+                    <button 
+                      onClick={() => removeFromBasket(item.id)} 
+                      style={{ background: "transparent", border: "none", color: "#64748b", fontSize: "1.2rem", padding: "0 6px" }}
+                    >✕</button>
+                  </div>
 
-                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                      <select 
-                        value={item.side} 
-                        onChange={(e) => updateBasketItem(item.id, "side", e.target.value)}
-                        style={{ flex: 1, padding: '4px', fontSize: '0.8rem', fontWeight: 'bold', color: item.side === 'BUY' ? '#10b981' : '#ef4444' }}
-                      >
-                        <option value="BUY">BUY</option>
-                        <option value="SELL">SELL</option>
-                      </select>
+                  {/* Controls: Side, Lots, Price Type */}
+                  <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                    <select 
+                      value={item.side} 
+                      onChange={(e) => updateBasketItem(item.id, "side", e.target.value)}
+                      style={{ flex: 1, padding: "8px", fontWeight: 800, color: item.side === "BUY" ? "#34d399" : "#f87171" }}
+                    >
+                      <option value="BUY">BUY</option>
+                      <option value="SELL">SELL</option>
+                    </select>
 
+                    <div style={{ flex: 1, position: "relative" }}>
                       <input 
                         type="text" 
                         inputMode="numeric"
@@ -348,67 +457,62 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                           const val = e.target.value;
                           if (val === "" || /^\d+$/.test(val)) updateBasketItem(item.id, "lots", val);
                         }}
-                        onBlur={() => {
-                          if (!item.lots || Number(item.lots) < 1) updateBasketItem(item.id, "lots", "1");
-                        }}
-                        style={{ width: '55px', padding: '4px', fontSize: '0.8rem', textAlign: 'center' }}
-                      />
-
-                      <select 
-                        value={item.priceType} 
-                        onChange={(e) => updateBasketItem(item.id, "priceType", e.target.value)}
-                        style={{ flex: 1, padding: '4px', fontSize: '0.8rem' }}
-                      >
-                        <option value="MKT">MKT</option>
-                        <option value="LMT">LMT</option>
-                      </select>
-
-                      <input 
-                        type="number" 
-                        step="0.05"
-                        disabled={item.priceType === "MKT"}
-                        value={item.priceType === "MKT" ? "" : item.price} 
-                        placeholder={item.ltp ? `${item.ltp}` : "Price"}
-                        onChange={(e) => updateBasketItem(item.id, "price", e.target.value)}
-                        style={{ flex: 1.2, padding: '4px', fontSize: '0.8rem', opacity: item.priceType === "MKT" ? 0.6 : 1 }}
+                        style={{ textAlign: "center", fontWeight: 800, fontFamily: "JetBrains Mono, monospace" }}
+                        placeholder="Lots"
                       />
                     </div>
 
-                    <div style={{ fontSize: '0.7rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
-                      <span>Total Qty: <strong style={{ color: '#f8fafc' }}>{currentLots * item.lotSize}</strong></span>
-                      {item.status !== "PENDING" && <span style={{ color: item.status === "SUCCESS" ? "#10b981" : "#ef4444" }}>{item.msg}</span>}
-                    </div>
+                    <select 
+                      value={item.priceType} 
+                      onChange={(e) => updateBasketItem(item.id, "priceType", e.target.value)}
+                      style={{ flex: 1, padding: "8px" }}
+                    >
+                      <option value="MKT">MKT</option>
+                      <option value="LMT">LMT</option>
+                    </select>
                   </div>
-                );
-              })}
+
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.72rem", color: "#64748b" }}>
+                    <span>Quantity: <strong style={{ color: "#fff" }}>{(Number(item.lots) || 1) * item.lotSize} shares</strong></span>
+                    {item.ltp && <span>LTP: <strong style={{ color: "#34d399" }}>₹{item.ltp}</strong></span>}
+                  </div>
+                </div>
+              ))}
             </div>
 
+            {/* Execute All Button */}
             <button 
               onClick={executeBasket} 
               disabled={isExecutingBasket}
               style={{
-                width: '100%',
-                padding: '14px',
-                background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '6px',
-                fontWeight: 'bold',
-                cursor: 'pointer',
-                marginTop: '12px'
+                width: "100%",
+                padding: "16px",
+                background: "linear-gradient(135deg, #10b981 0%, #059669 100%)",
+                color: "#fff",
+                border: "none",
+                borderRadius: "12px",
+                fontWeight: 900,
+                fontSize: "1rem",
+                cursor: "pointer",
+                boxShadow: "0 6px 20px -3px rgba(16, 185, 129, 0.4)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "8px",
+                minHeight: "52px"
               }}
             >
-              {isExecutingBasket ? "Executing..." : `EXECUTE ALL (${basket.length} LEGS)`}
+              <span className="material-symbols-outlined" style={{ fontSize: "20px" }}>bolt</span>
+              <span>{isExecutingBasket ? "EXECUTING ORDERS..." : `EXECUTE ALL (${basket.length} LEGS)`}</span>
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* MOBILE STICKY BOTTOM BAR FOR FAST ACCESS */}
-      {basket.length > 0 && (
-        <div className="mobile-basket-bar" onClick={executeBasket}>
-          <span>⚡ {basket.length} LEGS READY</span>
-          <span>EXECUTE NOW →</span>
+      {message.text && (
+        <div className={`message ${message.type === "success" ? "success" : message.type === "error" ? "error" : ""}`} style={{ marginTop: "12px" }}>
+          <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>info</span>
+          <span>{message.text}</span>
         </div>
       )}
 

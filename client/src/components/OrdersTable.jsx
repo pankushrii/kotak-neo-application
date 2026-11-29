@@ -2,11 +2,10 @@ import React, { useState } from "react";
 import { ApiClient } from "../apiClient";
 
 export function OrdersTable({ orders, loading, onRefresh }) {
-  const [selectedOrder, setSelectedOrder] = useState(null); // Detail modal
-  const [modifyModal, setModifyModal] = useState(null);     // Modify modal
+  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [modifyModal, setModifyModal] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
 
-  // Helper to extract Order ID reliably across all Kotak Neo API schema formats
   const getOrderId = (ord) => {
     if (!ord) return "";
     return (
@@ -34,21 +33,20 @@ export function OrdersTable({ orders, loading, onRefresh }) {
   const getStatusBadge = (status) => {
     const s = (status || "").toLowerCase();
     if (s.includes("complete") || s.includes("traded")) {
-      return <span style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', padding: '4px 10px', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 'bold' }}>COMPLETE</span>;
+      return <span style={{ background: "rgba(16, 185, 129, 0.15)", color: "#34d399", padding: "3px 8px", borderRadius: "5px", fontSize: "0.7rem", fontWeight: 800 }}>COMPLETE</span>;
     }
     if (s.includes("reject")) {
-      return <span style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', padding: '4px 10px', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 'bold' }}>REJECTED</span>;
+      return <span style={{ background: "rgba(239, 68, 68, 0.15)", color: "#f87171", padding: "3px 8px", borderRadius: "5px", fontSize: "0.7rem", fontWeight: 800 }}>REJECTED</span>;
     }
     if (s.includes("cancel")) {
-      return <span style={{ background: 'rgba(148, 163, 184, 0.15)', color: '#94a3b8', padding: '4px 10px', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 'bold' }}>CANCELLED</span>;
+      return <span style={{ background: "rgba(148, 163, 184, 0.15)", color: "#94a3b8", padding: "3px 8px", borderRadius: "5px", fontSize: "0.7rem", fontWeight: 800 }}>CANCELLED</span>;
     }
     if (s.includes("open") || s.includes("pending")) {
-      return <span style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b', padding: '4px 10px', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 'bold' }}>OPEN / PENDING</span>;
+      return <span style={{ background: "rgba(245, 158, 11, 0.15)", color: "#fbbf24", padding: "3px 8px", borderRadius: "5px", fontSize: "0.7rem", fontWeight: 800 }}>OPEN</span>;
     }
-    return <span style={{ background: 'rgba(255, 255, 255, 0.1)', color: '#fff', padding: '4px 10px', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 'bold' }}>{status.toUpperCase()}</span>;
+    return <span style={{ background: "rgba(255, 255, 255, 0.1)", color: "#fff", padding: "3px 8px", borderRadius: "5px", fontSize: "0.7rem", fontWeight: 800 }}>{status.toUpperCase()}</span>;
   };
 
-  // Helper to construct clear symbol name (e.g., NIFTY 24500 CE)
   const getCleanSymbol = (ord) => {
     if (ord.trdSym) return ord.trdSym;
     if (ord.sym) {
@@ -59,11 +57,10 @@ export function OrdersTable({ orders, loading, onRefresh }) {
     return "UNKNOWN CONTRACT";
   };
 
-  // Handle Cancel Order
   const handleCancelOrder = async (ord) => {
     const targetOrderId = getOrderId(ord);
     if (!targetOrderId) {
-      alert("❌ Error: Could not determine valid Order ID to cancel.");
+      alert("Error: Could not determine valid Order ID to cancel.");
       return;
     }
 
@@ -71,23 +68,20 @@ export function OrdersTable({ orders, loading, onRefresh }) {
     setActionLoading(true);
     try {
       await ApiClient.cancelOrder(targetOrderId);
-      alert("✅ Cancel request submitted successfully.");
       if (onRefresh) onRefresh();
     } catch (err) {
-      alert(`❌ Cancel Failed: ${err?.response?.data?.error || err.message}`);
+      alert(`Cancel Failed: ${err?.response?.data?.error || err.message}`);
     } finally {
       setActionLoading(false);
     }
   };
 
-  // Handle Modify Order Submission
   const handleConfirmModify = async () => {
     if (!modifyModal) return;
-
     const targetOrderId = getOrderId(modifyModal);
 
     if (!targetOrderId) {
-      alert("❌ Error: Could not determine valid Order ID for modification.");
+      alert("Error: Could not determine valid Order ID for modification.");
       return;
     }
 
@@ -100,18 +94,22 @@ export function OrdersTable({ orders, loading, onRefresh }) {
         priceType: modifyModal.priceType,
         trading_symbol: modifyModal.trdSym || modifyModal.trading_symbol || getCleanSymbol(modifyModal)
       });
-      alert("✅ Order modified successfully!");
       setModifyModal(null);
       if (onRefresh) onRefresh();
     } catch (err) {
-      alert(`❌ Modification Failed: ${err?.response?.data?.error || err.message}`);
+      alert(`Modification Failed: ${err?.response?.data?.error || err.message}`);
     } finally {
       setActionLoading(false);
     }
   };
 
   if (loading && orders.length === 0) {
-    return <div className="card"><p style={{ color: '#94a3b8', padding: '20px', textAlign: 'center' }}>Loading order book...</p></div>;
+    return (
+      <div className="card" style={{ padding: "30px", textAlign: "center" }}>
+        <span className="pulse-dot" style={{ width: "10px", height: "10px", margin: "0 auto 10px" }} />
+        <p style={{ color: "#94a3b8", fontSize: "0.85rem" }}>Loading order telemetry...</p>
+      </div>
+    );
   }
 
   const sortedOrders = [...orders].sort((a, b) => {
@@ -121,132 +119,51 @@ export function OrdersTable({ orders, loading, onRefresh }) {
   });
 
   return (
-    <div className="card">
-      {actionLoading && <div className="loading-overlay"><div className="spinner"></div>Processing Request...</div>}
-
-      {/* 1. ORDER MODIFY MODAL */}
-      {modifyModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(4px)',
-          zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
-        }}>
-          <div style={{
-            background: '#0d1322', border: '1px solid #f59e0b',
-            borderRadius: '12px', width: '100%', maxWidth: '420px', overflow: 'hidden'
-          }}>
-            <div style={{ padding: '14px 16px', background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#fff', fontWeight: 'bold', display: 'flex', justifyContent: 'space-between' }}>
-              <span>MODIFY ORDER</span>
-              <button onClick={() => setModifyModal(null)} style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer' }}>✕</button>
-            </div>
-
-            <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div>
-                <strong style={{ fontSize: '1rem' }}>{getCleanSymbol(modifyModal)}</strong>
-                <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Order ID: {getOrderId(modifyModal) || '-'}</div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <label style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Quantity</label>
-                  <input 
-                    type="number" 
-                    value={modifyModal.quantity} 
-                    onChange={e => setModifyModal({ ...modifyModal, quantity: e.target.value })}
-                    style={{ padding: '8px', background: '#141c2e', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', borderRadius: '6px' }}
-                  />
-                </div>
-
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <label style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Price Type</label>
-                  <select 
-                    value={modifyModal.priceType} 
-                    onChange={e => setModifyModal({ ...modifyModal, priceType: e.target.value })}
-                    style={{ padding: '8px', background: '#141c2e', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', borderRadius: '6px' }}
-                  >
-                    <option value="LMT">Limit</option>
-                    <option value="MKT">Market</option>
-                  </select>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <label style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Limit Price</label>
-                <input 
-                  type="number" 
-                  step="0.05"
-                  disabled={modifyModal.priceType === "MKT"}
-                  value={modifyModal.priceType === "MKT" ? "" : modifyModal.price} 
-                  placeholder={modifyModal.priceType === "MKT" ? "Market Price" : "Enter New Price"}
-                  onChange={e => setModifyModal({ ...modifyModal, price: e.target.value })}
-                  style={{ padding: '8px', background: '#141c2e', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', borderRadius: '6px', opacity: modifyModal.priceType === "MKT" ? 0.5 : 1 }}
-                />
-              </div>
-            </div>
-
-            <div style={{ padding: '12px 16px', background: '#090e1a', display: 'flex', gap: '10px' }}>
-              <button onClick={() => setModifyModal(null)} style={{ flex: 1, padding: '10px', background: 'transparent', border: '1px solid rgba(255,255,255,0.1)', color: '#cbd5e1', borderRadius: '6px', cursor: 'pointer' }}>Cancel</button>
-              <button onClick={handleConfirmModify} style={{ flex: 2, padding: '10px', background: '#f59e0b', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>UPDATE ORDER</button>
-            </div>
-          </div>
+    <div style={{ paddingBottom: "20px" }}>
+      
+      {/* HEADER WITH SYNC */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", padding: "0 4px" }}>
+        <div>
+          <h2 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#fff" }}>Order Book ({orders.length})</h2>
+          <span style={{ fontSize: "0.72rem", color: "#64748b" }}>Audited executions & broker transmissions</span>
         </div>
-      )}
-
-      {/* 2. ORDER DETAILS MODAL */}
-      {selectedOrder && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(4px)',
-          zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
-        }}>
-          <div style={{
-            background: '#0d1322', border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: '12px', width: '100%', maxWidth: '480px', padding: '20px'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '10px' }}>
-              <h3>Order Audit Trail</h3>
-              <button onClick={() => setSelectedOrder(null)} style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer', fontSize: '1.2rem' }}>✕</button>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '0.85rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Contract:</span><strong>{getCleanSymbol(selectedOrder)}</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Order ID:</span><code>{getOrderId(selectedOrder) || '-'}</code></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Status:</span>{getStatusBadge(selectedOrder.ordSt)}</div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Side / Product:</span><strong>{selectedOrder.trnsTp || selectedOrder.side} | {selectedOrder.prd || selectedOrder.product || 'NRML'}</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Filled / Total Qty:</span><strong>{selectedOrder.fldQty || 0} / {selectedOrder.ordQty || selectedOrder.quantity || 0}</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Average Execution Price:</span><strong>₹{parseFloat(selectedOrder.avgPrc || selectedOrder.prc || 0).toFixed(2)}</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#94a3b8' }}>Exchange Time:</span><strong>{selectedOrder.exchTm || selectedOrder.updTm || selectedOrder.ordTm || '-'}</strong></div>
-              {selectedOrder.rejRsn && (
-                <div style={{ background: 'rgba(239,68,68,0.15)', color: '#ef4444', padding: '10px', borderRadius: '6px', marginTop: '8px' }}>
-                  <strong>Rejection Reason:</strong> {selectedOrder.rejRsn}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* HEADER */}
-      <div className="card-head">
-        <h2>Order Book ({orders.length})</h2>
-        <button 
-          onClick={onRefresh} 
-          style={{ background: 'transparent', border: '1px solid var(--border-subtle)', color: '#fff', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem' }}
+        <button
+          onClick={onRefresh}
+          style={{
+            background: "rgba(255,255,255,0.06)",
+            border: "1px solid rgba(255,255,255,0.1)",
+            color: "#94a3b8",
+            padding: "6px 12px",
+            borderRadius: "8px",
+            fontSize: "0.75rem",
+            fontWeight: 700,
+            display: "flex",
+            alignItems: "center",
+            gap: "4px"
+          }}
         >
-          ↻ Refresh Orders
+          <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>sync</span>
+          <span>Refresh</span>
         </button>
       </div>
 
-      {/* ORDER CARDS */}
       {sortedOrders.length === 0 ? (
-        <div style={{ padding: '40px 20px', textAlign: 'center', color: '#94a3b8' }}>
-          No orders placed today.
+        <div className="card" style={{ padding: "40px 20px", textAlign: "center" }}>
+          <span className="material-symbols-outlined" style={{ fontSize: "36px", color: "#64748b", marginBottom: "8px" }}>
+            receipt_long
+          </span>
+          <p style={{ color: "#fff", fontWeight: 700, fontSize: "0.95rem" }}>No orders placed today</p>
+          <p style={{ color: "#64748b", fontSize: "0.78rem", marginTop: "4px" }}>
+            Your executions will appear here in chronological order.
+          </p>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
           {sortedOrders.map((ord, idx) => {
-            const isBuy = ord.trnsTp === "B" || ord.trnsTp === "BUY";
-            const ordStatus = (ord.ordSt || "").toLowerCase();
+            const trdType = (ord.trdType || ord.trdTyp || ord.transType || "").toUpperCase();
+            const isBuy = trdType.includes("B") || (ord.side && ord.side.toUpperCase() === "BUY");
+            
+            const ordStatus = (ord.ordSt || ord.status || "").toLowerCase();
             const isOpen = ordStatus.includes("open") || ordStatus.includes("pending");
             const isRejected = ordStatus.includes("reject");
             const isTraded = ordStatus.includes("complete") || ordStatus.includes("traded");
@@ -260,31 +177,25 @@ export function OrdersTable({ orders, loading, onRefresh }) {
             return (
               <div 
                 key={idx} 
-                style={{
-                  background: '#141c2e',
-                  border: isOpen ? '1px solid #f59e0b' : '1px solid rgba(255,255,255,0.08)',
-                  borderRadius: '8px',
-                  padding: '12px 14px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px'
-                }}
+                className="card"
+                style={{ padding: "14px", margin: 0, border: isOpen ? "1px solid #f59e0b" : "1px solid rgba(255,255,255,0.08)" }}
               >
-                {/* Header Row: Side, Full Symbol, Status Badge */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {/* Top Row: Side, Full Symbol, Status Badge */}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     <span style={{ 
-                      background: isBuy ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)', 
-                      color: isBuy ? '#10b981' : '#ef4444', 
-                      padding: '3px 8px', 
-                      borderRadius: '4px', 
-                      fontWeight: 'bold', 
-                      fontSize: '0.75rem' 
+                      background: isBuy ? "rgba(16, 185, 129, 0.15)" : "rgba(239, 68, 68, 0.15)", 
+                      color: isBuy ? "#34d399" : "#f87171", 
+                      padding: "2px 6px", 
+                      borderRadius: "4px", 
+                      fontWeight: 900, 
+                      fontSize: "0.7rem",
+                      fontFamily: "JetBrains Mono, monospace"
                     }}>
                       {isBuy ? "BUY" : "SELL"}
                     </span>
 
-                    <strong style={{ fontSize: '1rem', color: '#f8fafc' }}>
+                    <strong style={{ fontSize: "0.95rem", color: "#f8fafc", fontFamily: "JetBrains Mono, monospace" }}>
                       {symbolDisplay}
                     </strong>
                   </div>
@@ -292,22 +203,22 @@ export function OrdersTable({ orders, loading, onRefresh }) {
                   <div>{getStatusBadge(ord.ordSt)}</div>
                 </div>
 
-                {/* Data Row: Quantity, Execution Price, Timestamp */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: '#94a3b8' }}>
-                  <div>Qty: <strong style={{ color: '#fff' }}>{filledQty} / {totalQty}</strong></div>
-                  <div>Price: <strong style={{ color: '#fff' }}>₹{priceDisplay}</strong></div>
-                  <div>Time: <strong style={{ color: '#fff' }}>{timeDisplay}</strong></div>
+                {/* Data Row */}
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem", color: "#94a3b8", marginTop: "10px" }}>
+                  <div>Qty: <strong style={{ color: "#fff", fontFamily: "JetBrains Mono, monospace" }}>{filledQty} / {totalQty}</strong></div>
+                  <div>Price: <strong style={{ color: "#fff", fontFamily: "JetBrains Mono, monospace" }}>₹{priceDisplay}</strong></div>
+                  <div>Time: <strong style={{ color: "#fff", fontFamily: "JetBrains Mono, monospace" }}>{timeDisplay}</strong></div>
                 </div>
 
-                {/* Rejection Message if present */}
+                {/* Rejection reason banner */}
                 {isRejected && ord.rejRsn && (
-                  <div style={{ fontSize: '0.75rem', color: '#ef4444', background: 'rgba(239, 68, 68, 0.1)', padding: '6px 8px', borderRadius: '4px' }}>
+                  <div style={{ fontSize: "0.72rem", color: "#f87171", background: "rgba(239, 68, 68, 0.1)", padding: "6px 10px", borderRadius: "6px", marginTop: "8px" }}>
                     ⚠️ {ord.rejRsn}
                   </div>
                 )}
 
-                {/* Action Buttons: Modify / Cancel for Pending, Details for All */}
-                <div style={{ display: 'flex', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '8px' }}>
+                {/* Action Buttons */}
+                <div style={{ display: "flex", gap: "8px", borderTop: "1px solid rgba(255,255,255,0.05)", paddingTop: "10px", marginTop: "10px" }}>
                   {isOpen && (
                     <>
                       <button 
@@ -322,14 +233,14 @@ export function OrdersTable({ orders, loading, onRefresh }) {
                             quantity: totalQty
                           });
                         }}
-                        style={{ flex: 1, padding: '6px', background: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b', border: '1px solid #f59e0b', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
+                        style={{ flex: 1, padding: "8px", background: "rgba(245, 158, 11, 0.15)", color: "#fbbf24", border: "1px solid #f59e0b", borderRadius: "8px", fontWeight: 800, fontSize: "0.78rem", minHeight: "36px" }}
                       >
                         ✎ MODIFY
                       </button>
 
                       <button 
                         onClick={() => handleCancelOrder(ord)}
-                        style={{ flex: 1, padding: '6px', background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
+                        style={{ flex: 1, padding: "8px", background: "rgba(239, 68, 68, 0.15)", color: "#f87171", border: "1px solid rgba(239, 68, 68, 0.3)", borderRadius: "8px", fontWeight: 800, fontSize: "0.78rem", minHeight: "36px" }}
                       >
                         ✕ CANCEL
                       </button>
@@ -338,9 +249,9 @@ export function OrdersTable({ orders, loading, onRefresh }) {
 
                   <button 
                     onClick={() => setSelectedOrder(ord)}
-                    style={{ flex: 1, padding: '6px', background: 'rgba(255, 255, 255, 0.05)', color: '#cbd5e1', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
+                    style={{ flex: 1, padding: "8px", background: "rgba(255, 255, 255, 0.05)", color: "#cbd5e1", border: "1px solid rgba(255, 255, 255, 0.1)", borderRadius: "8px", fontWeight: 700, fontSize: "0.78rem", minHeight: "36px" }}
                   >
-                    🔍 DETAILS
+                    DETAILS
                   </button>
                 </div>
 
@@ -349,6 +260,106 @@ export function OrdersTable({ orders, loading, onRefresh }) {
           })}
         </div>
       )}
+
+      {/* DETAIL MODAL BOTTOM SHEET */}
+      {selectedOrder && (
+        <div style={{
+          position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)",
+          backdropFilter: "blur(4px)", zIndex: 2000,
+          display: "flex", flexDirection: "column", justifyContent: "flex-end"
+        }} onClick={() => setSelectedOrder(null)}>
+          <div style={{
+            background: "#0d1424", borderTop: "1px solid rgba(255,255,255,0.12)",
+            borderTopLeftRadius: "20px", borderTopRightRadius: "20px",
+            padding: "18px", paddingBottom: "max(24px, env(safe-area-inset-bottom))",
+            maxHeight: "80vh", overflowY: "auto"
+          }} onClick={e => e.stopPropagation()}>
+            <div style={{ width: "40px", height: "4px", background: "rgba(255,255,255,0.2)", borderRadius: "2px", margin: "0 auto 12px" }} />
+            
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+              <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#fff" }}>Order Telemetry Details</h3>
+              <button onClick={() => setSelectedOrder(null)} style={{ background: "none", border: "none", color: "#94a3b8", fontSize: "20px" }}>✕</button>
+            </div>
+
+            <pre style={{
+              background: "#090e1a", padding: "12px", borderRadius: "10px",
+              border: "1px solid rgba(255,255,255,0.06)", color: "#94a3b8",
+              fontSize: "0.72rem", overflowX: "auto", fontFamily: "JetBrains Mono, monospace"
+            }}>
+              {JSON.stringify(selectedOrder, null, 2)}
+            </pre>
+          </div>
+        </div>
+      )}
+
+      {/* MODIFY MODAL BOTTOM SHEET */}
+      {modifyModal && (
+        <div style={{
+          position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)",
+          backdropFilter: "blur(4px)", zIndex: 2000,
+          display: "flex", flexDirection: "column", justifyContent: "flex-end"
+        }} onClick={() => setModifyModal(null)}>
+          <div style={{
+            background: "#0d1424", borderTop: "1px solid rgba(255,255,255,0.12)",
+            borderTopLeftRadius: "20px", borderTopRightRadius: "20px",
+            padding: "18px", paddingBottom: "max(24px, env(safe-area-inset-bottom))"
+          }} onClick={e => e.stopPropagation()}>
+            <div style={{ width: "40px", height: "4px", background: "rgba(255,255,255,0.2)", borderRadius: "2px", margin: "0 auto 12px" }} />
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+              <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#fff" }}>Modify Pending Order</h3>
+              <button onClick={() => setModifyModal(null)} style={{ background: "none", border: "none", color: "#94a3b8", fontSize: "20px" }}>✕</button>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "14px" }}>
+              <div>
+                <label>Quantity</label>
+                <input
+                  type="number"
+                  value={modifyModal.quantity}
+                  onChange={e => setModifyModal({ ...modifyModal, quantity: e.target.value })}
+                />
+              </div>
+              <div>
+                <label>Order Type</label>
+                <select
+                  value={modifyModal.priceType}
+                  onChange={e => setModifyModal({ ...modifyModal, priceType: e.target.value })}
+                >
+                  <option value="MKT">MKT</option>
+                  <option value="LMT">LMT</option>
+                </select>
+              </div>
+            </div>
+
+            {modifyModal.priceType === "LMT" && (
+              <div style={{ marginBottom: "14px" }}>
+                <label>Price (₹)</label>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={modifyModal.price}
+                  onChange={e => setModifyModal({ ...modifyModal, price: e.target.value })}
+                />
+              </div>
+            )}
+
+            <button
+              onClick={handleConfirmModify}
+              disabled={actionLoading}
+              style={{
+                width: "100%", padding: "14px",
+                background: "linear-gradient(135deg, #f59e0b 0%, #d97706 100%)",
+                color: "#fff", border: "none", borderRadius: "10px",
+                fontWeight: 900, fontSize: "0.95rem", minHeight: "50px"
+              }}
+            >
+              {actionLoading ? "MODIFYING..." : "CONFIRM MODIFICATION"}
+            </button>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

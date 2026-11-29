@@ -8,7 +8,6 @@ export function PositionsTable() {
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // Modal State for Buy / Sell / Exit
   const [orderModal, setOrderModal] = useState(null);
 
   useEffect(() => {
@@ -30,7 +29,6 @@ export function PositionsTable() {
     }
   };
 
-  // Fetch Live Prices for Open Positions
   const fetchLivePrices = async (posData) => {
     try {
       const tokensPayload = posData.map(p => ({
@@ -77,7 +75,6 @@ export function PositionsTable() {
     return { netQty, avgPrice, pnl, currentLtp, lotSize, numLots };
   };
 
-  // Memoize positions calculation & total P&L
   const { groupedPositions, totalPnL } = useMemo(() => {
     let tPnl = 0;
     const processed = positions.map(pos => ({ ...pos, metrics: getMetrics(pos) }))
@@ -94,11 +91,9 @@ export function PositionsTable() {
     return { groupedPositions: grouped, totalPnL: tPnl };
   }, [positions, ltps]);
 
-  // Open Order / Exit Modal & Auto-Fill Live LTP
   const openOrderModal = async (pos, actionType, defaultQty) => {
     let liveLtp = ltps[pos.tok] || 0;
 
-    // Fetch fresh price on demand if missing
     if (!liveLtp && pos.tok) {
       try {
         const res = await ApiClient.getPrice(pos.tok, pos.exSeg || "nse_fo");
@@ -110,7 +105,7 @@ export function PositionsTable() {
 
     setOrderModal({
       pos,
-      actionType, // 'BUY', 'SELL', or 'EXIT'
+      actionType,
       qty: defaultQty,
       priceType: "MKT",
       price: liveLtp ? liveLtp.toFixed(2) : "",
@@ -122,7 +117,6 @@ export function PositionsTable() {
     if (!orderModal) return;
     const { pos, actionType, qty, priceType, price } = orderModal;
     
-    // Reverse side on EXIT
     let finalSide = actionType;
     if (actionType === "EXIT") {
       finalSide = pos.metrics.netQty > 0 ? "SELL" : "BUY";
@@ -142,125 +136,93 @@ export function PositionsTable() {
       });
       fetchPositions(); 
     } catch (err) {
-      alert(`❌ Order Failed: ${err?.response?.data?.error || err.message}`);
+      alert(`Order Failed: ${err?.response?.data?.error || err.message}`);
     } finally {
       setActionLoading(false);
     }
   };
 
   if (loading && positions.length === 0) {
-    return <div className="card"><p style={{ padding: '20px', color: '#94a3b8', textAlign: 'center' }}>Loading positions...</p></div>;
+    return (
+      <div className="card" style={{ padding: "30px", textAlign: "center" }}>
+        <span className="pulse-dot" style={{ width: "10px", height: "10px", margin: "0 auto 10px" }} />
+        <p style={{ color: "#94a3b8", fontSize: "0.85rem" }}>Syncing portfolio telemetry...</p>
+      </div>
+    );
   }
 
+  const isPositive = totalPnL >= 0;
+
   return (
-    <div className="card">
-      {actionLoading && <div className="loading-overlay"><div className="spinner"></div>Processing Order...</div>}
+    <div style={{ paddingBottom: "20px" }}>
       
-      {/* ORDER / EXIT MODAL */}
-      {orderModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(4px)',
-          zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
+      {/* MOBILE TOTAL NET P&L BANNER */}
+      {Object.keys(groupedPositions).length > 0 && (
+        <div className="card" style={{
+          background: isPositive ? "linear-gradient(135deg, rgba(16, 185, 129, 0.15) 0%, rgba(13, 20, 36, 0.95) 100%)" : "linear-gradient(135deg, rgba(239, 68, 68, 0.15) 0%, rgba(13, 20, 36, 0.95) 100%)",
+          border: isPositive ? "1px solid rgba(16, 185, 129, 0.3)" : "1px solid rgba(239, 68, 68, 0.3)",
+          padding: "16px",
+          marginBottom: "12px"
         }}>
-          <div style={{
-            background: '#0d1322', border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: '12px', width: '100%', maxWidth: '400px', overflow: 'hidden'
-          }}>
-            {/* Modal Header */}
-            <div style={{
-              padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-              background: orderModal.actionType === 'EXIT' ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' :
-                          orderModal.actionType === 'BUY' ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' :
-                          'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
-              color: '#fff', fontWeight: 'bold'
-            }}>
-              <span>{orderModal.actionType} {orderModal.pos.sym} {parseFloat(orderModal.pos.stkPrc || 0)} {orderModal.pos.optTp || ''}</span>
-              <button onClick={() => setOrderModal(null)} style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer', fontSize: '1.2rem' }}>✕</button>
-            </div>
-
-            {/* Modal Body */}
-            <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', background: '#141c2e', padding: '10px 12px', borderRadius: '6px', fontSize: '0.85rem' }}>
-                <span style={{ color: '#94a3b8' }}>Live Market LTP:</span>
-                <strong style={{ color: '#10b981' }}>{orderModal.currentLtp ? `₹${parseFloat(orderModal.currentLtp).toFixed(2)}` : 'Fetching...'}</strong>
-              </div>
-
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <label style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Quantity</label>
-                  <input 
-                    type="number" 
-                    value={orderModal.qty} 
-                    onChange={e => setOrderModal({ ...orderModal, qty: e.target.value })}
-                    style={{ padding: '8px', background: '#141c2e', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', borderRadius: '6px' }}
-                  />
-                </div>
-
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <label style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Order Type</label>
-                  <select 
-                    value={orderModal.priceType} 
-                    onChange={e => {
-                      const newType = e.target.value;
-                      setOrderModal({
-                        ...orderModal,
-                        priceType: newType,
-                        price: newType === "LMT" ? (orderModal.price || orderModal.currentLtp) : ""
-                      });
-                    }}
-                    style={{ padding: '8px', background: '#141c2e', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', borderRadius: '6px' }}
-                  >
-                    <option value="MKT">Market</option>
-                    <option value="LMT">Limit</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Price Field */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <label style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Execution Price</label>
-                <input 
-                  type="number" 
-                  step="0.05"
-                  disabled={orderModal.priceType === "MKT"}
-                  value={orderModal.priceType === "MKT" ? "" : orderModal.price} 
-                  placeholder={orderModal.priceType === "MKT" ? `At Market Price (₹${orderModal.currentLtp || 'LTP'})` : "Enter Limit Price"}
-                  onChange={e => setOrderModal({ ...orderModal, price: e.target.value })}
-                  style={{ padding: '8px', background: '#141c2e', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', borderRadius: '6px', opacity: orderModal.priceType === 'MKT' ? 0.6 : 1 }}
-                />
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div>
+              <span style={{ fontSize: "0.7rem", color: "#94a3b8", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                TOTAL PORTFOLIO P&L
+              </span>
+              <div style={{
+                fontSize: "1.6rem",
+                fontWeight: 900,
+                color: isPositive ? "#34d399" : "#f87171",
+                fontFamily: "JetBrains Mono, monospace",
+                marginTop: "2px"
+              }}>
+                {isPositive ? "+" : ""}₹{totalPnL.toFixed(2)}
               </div>
             </div>
-
-            {/* Modal Footer */}
-            <div style={{ padding: '12px 16px', background: '#090e1a', display: 'flex', gap: '10px' }}>
-              <button onClick={() => setOrderModal(null)} style={{ flex: 1, padding: '10px', background: 'transparent', border: '1px solid rgba(255,255,255,0.1)', color: '#cbd5e1', borderRadius: '6px', cursor: 'pointer' }}>Cancel</button>
-              <button onClick={confirmModalOrder} style={{ flex: 2, padding: '10px', background: orderModal.actionType === 'EXIT' ? '#f59e0b' : orderModal.actionType === 'BUY' ? '#10b981' : '#ef4444', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>
-                CONFIRM {orderModal.actionType}
-              </button>
-            </div>
+            <button
+              onClick={fetchPositions}
+              style={{
+                background: "rgba(255,255,255,0.06)",
+                border: "1px solid rgba(255,255,255,0.1)",
+                color: "#94a3b8",
+                width: "36px",
+                height: "36px",
+                borderRadius: "10px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center"
+              }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>refresh</span>
+            </button>
           </div>
         </div>
       )}
 
-      {/* HEADER */}
-      <div className="card-head">
-        <h2>Position Book</h2>
-        <button onClick={fetchPositions} style={{ background: 'transparent', border: '1px solid var(--border-subtle)', color: '#fff', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem' }}>
-          ↻ Refresh
-        </button>
-      </div>
-
-      {/* POSITION CARDS LIST */}
+      {/* POSITIONS LIST */}
       {Object.keys(groupedPositions).length === 0 ? (
-        <div style={{ padding: '40px 20px', textAlign: 'center', color: '#94a3b8' }}>No open positions.</div>
+        <div className="card" style={{ padding: "40px 20px", textAlign: "center" }}>
+          <span className="material-symbols-outlined" style={{ fontSize: "36px", color: "#64748b", marginBottom: "8px" }}>
+            check_circle
+          </span>
+          <p style={{ color: "#fff", fontWeight: 700, fontSize: "0.95rem" }}>No Open Positions</p>
+          <p style={{ color: "#64748b", fontSize: "0.78rem", marginTop: "4px" }}>
+            Execute trades from the Option Chain or Algo panel to monitor live positions.
+          </p>
+        </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           {Object.keys(groupedPositions).sort().map(groupKey => (
-            <div key={groupKey} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div key={groupKey} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               
-              {/* Group Section Banner */}
-              <div style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#94a3b8', letterSpacing: '0.5px', padding: '4px 8px', background: 'rgba(255,255,255,0.03)', borderRadius: '4px' }}>
+              <div style={{
+                fontSize: "0.7rem",
+                fontWeight: 800,
+                color: "#60a5fa",
+                letterSpacing: "0.06em",
+                padding: "2px 8px",
+                fontFamily: "JetBrains Mono, monospace"
+              }}>
                 {groupKey}
               </div>
 
@@ -272,49 +234,62 @@ export function PositionsTable() {
                 return (
                   <div 
                     key={pos.trdSym + idx}
-                    style={{
-                      background: '#141c2e',
-                      border: '1px solid rgba(255,255,255,0.08)',
-                      borderRadius: '8px',
-                      padding: '12px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '10px'
-                    }}
+                    className="card"
+                    style={{ padding: "14px", margin: 0 }}
                   >
-                    {/* Row 1: Symbol Name & P&L */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    {/* Top Row: Symbol & P&L */}
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
                       <div>
-                        <strong style={{ fontSize: '0.95rem', color: '#fff' }}>
-                          {pos.sym} {pos.stkPrc ? parseFloat(pos.stkPrc) : ''} {pos.optTp || ''}
-                        </strong>
-                        <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px' }}>
-                          Avg: ₹{avgPrice.toFixed(2)} | LTP: <span style={{ color: '#10b981' }}>{currentLtp ? `₹${currentLtp.toFixed(2)}` : '...'}</span>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <strong style={{ fontSize: "0.95rem", color: "#fff", fontFamily: "JetBrains Mono, monospace" }}>
+                            {pos.sym} {pos.stkPrc ? parseFloat(pos.stkPrc) : ''} {pos.optTp || ''}
+                          </strong>
+                        </div>
+                        <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: "4px" }}>
+                          Avg: ₹{avgPrice.toFixed(2)} · LTP: <span style={{ color: "#34d399", fontWeight: 700 }}>₹{currentLtp ? currentLtp.toFixed(2) : "..."}</span>
                         </div>
                       </div>
 
-                      <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: '1.05rem', fontWeight: 'bold', color: isProfit ? '#10b981' : '#ef4444' }}>
-                          {isProfit ? '+' : ''}₹{pnl.toFixed(2)}
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{
+                          fontSize: "1.1rem",
+                          fontWeight: 900,
+                          color: isProfit ? "#34d399" : "#f87171",
+                          fontFamily: "JetBrains Mono, monospace"
+                        }}>
+                          {isProfit ? "+" : ""}₹{pnl.toFixed(2)}
                         </div>
-                        <div style={{ fontSize: '0.75rem', color: netQty > 0 ? '#10b981' : netQty < 0 ? '#ef4444' : '#64748b', fontWeight: 'bold' }}>
+                        <div style={{
+                          fontSize: "0.72rem",
+                          color: netQty > 0 ? "#34d399" : netQty < 0 ? "#f87171" : "#64748b",
+                          fontWeight: 800,
+                          marginTop: "2px"
+                        }}>
                           {netQty > 0 ? `+${netQty}` : netQty} Qty ({numLots}x)
                         </div>
                       </div>
                     </div>
 
-                    {/* Row 2: Clean Custom Action Buttons */}
-                    <div style={{ display: 'flex', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '8px' }}>
+                    {/* Bottom Row: Quick Mobile Touch Actions */}
+                    <div style={{ display: "flex", gap: "8px", marginTop: "12px", paddingTop: "10px", borderTop: "1px solid rgba(255,255,255,0.06)" }}>
                       <button 
                         onClick={() => openOrderModal(pos, 'BUY', lotSize)}
-                        style={{ flex: 1, padding: '6px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
+                        style={{
+                          flex: 1, padding: "8px", background: "rgba(16, 185, 129, 0.12)", color: "#34d399",
+                          border: "1px solid rgba(16, 185, 129, 0.3)", borderRadius: "8px", fontWeight: 800,
+                          fontSize: "0.78rem", minHeight: "38px"
+                        }}
                       >
                         + BUY
                       </button>
 
                       <button 
                         onClick={() => openOrderModal(pos, 'SELL', lotSize)}
-                        style={{ flex: 1, padding: '6px', background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
+                        style={{
+                          flex: 1, padding: "8px", background: "rgba(239, 68, 68, 0.12)", color: "#f87171",
+                          border: "1px solid rgba(239, 68, 68, 0.3)", borderRadius: "8px", fontWeight: 800,
+                          fontSize: "0.78rem", minHeight: "38px"
+                        }}
                       >
                         - SELL
                       </button>
@@ -322,7 +297,11 @@ export function PositionsTable() {
                       {isOpen && (
                         <button 
                           onClick={() => openOrderModal(pos, 'EXIT', Math.abs(netQty))}
-                          style={{ flex: 1.2, padding: '6px', background: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b', border: '1px solid #f59e0b', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.8rem' }}
+                          style={{
+                            flex: 1.2, padding: "8px", background: "linear-gradient(135deg, rgba(245, 158, 11, 0.25) 0%, rgba(217, 119, 6, 0.15) 100%)",
+                            color: "#fbbf24", border: "1px solid #f59e0b", borderRadius: "8px", fontWeight: 900,
+                            fontSize: "0.78rem", minHeight: "38px"
+                          }}
                         >
                           ⚡ EXIT
                         </button>
@@ -336,15 +315,81 @@ export function PositionsTable() {
         </div>
       )}
 
-      {/* TOTAL REALIZED + UNREALIZED P&L FOOTER */}
-      {Object.keys(groupedPositions).length > 0 && (
-        <div style={{ marginTop: '16px', padding: '16px', background: '#090e1a', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid rgba(255,255,255,0.08)' }}>
-          <span style={{ color: '#94a3b8', fontWeight: 'bold', fontSize: '0.9rem' }}>TOTAL NET P&L</span>
-          <span style={{ fontSize: '1.4rem', fontWeight: 'bold', color: totalPnL >= 0 ? '#10b981' : '#ef4444' }}>
-            {totalPnL >= 0 ? '+' : ''}₹{totalPnL.toFixed(2)}
-          </span>
+      {/* QUICK ORDER MODAL BOTTOM SHEET */}
+      {orderModal && (
+        <div style={{
+          position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)",
+          backdropFilter: "blur(4px)", zIndex: 2000,
+          display: "flex", flexDirection: "column", justifyContent: "flex-end"
+        }} onClick={() => setOrderModal(null)}>
+          
+          <div style={{
+            background: "#0d1424", borderTop: "1px solid rgba(255,255,255,0.12)",
+            borderTopLeftRadius: "20px", borderTopRightRadius: "20px",
+            padding: "18px", paddingBottom: "max(24px, env(safe-area-inset-bottom))"
+          }} onClick={e => e.stopPropagation()}>
+            
+            <div style={{ width: "40px", height: "4px", background: "rgba(255,255,255,0.2)", borderRadius: "2px", margin: "0 auto 12px" }} />
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+              <div>
+                <span style={{ fontSize: "0.7rem", color: "#60a5fa", fontWeight: 800, textTransform: "uppercase" }}>ORDER CONFIRMATION</span>
+                <h3 style={{ fontSize: "1.05rem", fontWeight: 800, color: "#fff", marginTop: "2px" }}>
+                  {orderModal.actionType} {orderModal.pos.trdSym}
+                </h3>
+              </div>
+              <button onClick={() => setOrderModal(null)} style={{ background: "none", border: "none", color: "#94a3b8", fontSize: "20px" }}>✕</button>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "14px" }}>
+              <div>
+                <label>Quantity</label>
+                <input
+                  type="number"
+                  value={orderModal.qty}
+                  onChange={e => setOrderModal({ ...orderModal, qty: e.target.value })}
+                />
+              </div>
+              <div>
+                <label>Order Type</label>
+                <select
+                  value={orderModal.priceType}
+                  onChange={e => setOrderModal({ ...orderModal, priceType: e.target.value })}
+                >
+                  <option value="MKT">MKT (Market)</option>
+                  <option value="LMT">LMT (Limit)</option>
+                </select>
+              </div>
+            </div>
+
+            {orderModal.priceType === "LMT" && (
+              <div style={{ marginBottom: "14px" }}>
+                <label>Limit Price (₹)</label>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={orderModal.price}
+                  onChange={e => setOrderModal({ ...orderModal, price: e.target.value })}
+                />
+              </div>
+            )}
+
+            <button
+              onClick={confirmModalOrder}
+              disabled={actionLoading}
+              style={{
+                width: "100%", padding: "15px",
+                background: orderModal.actionType === "BUY" ? "linear-gradient(135deg, #10b981 0%, #059669 100%)" : "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
+                color: "#fff", border: "none", borderRadius: "10px",
+                fontWeight: 900, fontSize: "0.95rem", minHeight: "50px"
+              }}
+            >
+              {actionLoading ? "SUBMITTING..." : `CONFIRM ${orderModal.actionType}`}
+            </button>
+          </div>
         </div>
       )}
+
     </div>
   );
 }

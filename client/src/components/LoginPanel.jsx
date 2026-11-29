@@ -11,7 +11,6 @@ export function LoginPanel({ onLoggedIn }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // Fetch configured accounts on load
   useEffect(() => {
     ApiClient.getAccounts().then(data => {
       setAccounts(data || []);
@@ -45,64 +44,120 @@ export function LoginPanel({ onLoggedIn }) {
     }}>
       <div className="card" style={{
         width: '100%',
-        maxWidth: '480px',
+        maxWidth: '460px',
         padding: '28px',
-        background: '#0d1322',
+        background: '#0d1424',
         border: '1px solid rgba(255, 255, 255, 0.08)',
-        borderRadius: '12px',
-        boxShadow: '0 20px 40px rgba(0,0,0,0.6)'
+        borderRadius: '16px',
+        boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7), 0 0 30px rgba(59, 130, 246, 0.08)',
+        position: 'relative'
       }}>
-        {/* Header */}
+        {/* Ambient Top Glow */}
         <div style={{
-          borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-          paddingBottom: '16px',
-          marginBottom: '20px'
+          position: 'absolute',
+          top: '-40px',
+          right: '-40px',
+          width: '140px',
+          height: '140px',
+          background: 'radial-gradient(circle, rgba(59, 130, 246, 0.15) 0%, transparent 70%)',
+          pointerEvents: 'none'
+        }} />
+
+        {/* Security Subheader */}
+        <div style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: '16px'
         }}>
-          <h2 style={{ fontSize: '1.3rem', color: '#ffffff', margin: 0 }}>Kotak Neo Secure Login</h2>
-          <p style={{ color: '#94a3b8', fontSize: '0.85rem', marginTop: '4px' }}>
-            Select an account profile to continue
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#60a5fa', fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+            <span className="material-symbols-outlined" style={{ fontSize: '18px', color: '#60a5fa' }}>lock</span>
+            <span>AUTH GATEWAY</span>
+          </div>
+          <span style={{
+            fontFamily: 'JetBrains Mono, monospace',
+            fontSize: '0.68rem',
+            padding: '2px 8px',
+            borderRadius: '4px',
+            background: 'rgba(16, 185, 129, 0.1)',
+            border: '1px solid rgba(16, 185, 129, 0.25)',
+            color: '#34d399',
+            fontWeight: 600
+          }}>
+            TLS 1.3 SECURED
+          </span>
+        </div>
+
+        {/* Main Title */}
+        <div style={{ marginBottom: '22px' }}>
+          <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#ffffff', letterSpacing: '-0.02em', margin: 0 }}>
+            Kotak Neo Secure Login
+          </h2>
+          <p style={{ color: '#94a3b8', fontSize: '0.82rem', marginTop: '4px' }}>
+            Select an account profile to continue execution workspace
           </p>
         </div>
 
-        <form onSubmit={login} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <form onSubmit={login} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
           
-          {/* ACCOUNT SELECTOR CARDS */}
-          <div style={{ display: 'flex', gap: '12px' }}>
-            {accounts.map(acc => {
-              const isActive = selectedAccountId === acc.id;
-              return (
-                <div 
-                  key={acc.id} 
-                  onClick={() => setSelectedAccountId(acc.id)}
-                  style={{
-                    flex: 1,
-                    position: 'relative',
-                    background: isActive ? 'rgba(59, 130, 246, 0.15)' : '#141c2e',
-                    border: isActive ? '2px solid #3b82f6' : '1px solid rgba(255, 255, 255, 0.08)',
-                    borderRadius: '8px',
-                    padding: '12px',
-                    cursor: 'pointer',
-                    textAlign: 'center',
-                    transition: 'all 0.2s ease'
-                  }}
-                >
-                  <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#f8fafc' }}>{acc.ucc}</div>
-                  <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '2px' }}>{acc.maskedMobile}</div>
-                  {isActive && (
-                    <div style={{
-                      position: 'absolute', top: '8px', right: '8px',
-                      width: '6px', height: '6px', backgroundColor: '#3b82f6',
-                      borderRadius: '50%', boxShadow: '0 0 6px #3b82f6'
-                    }} />
-                  )}
-                </div>
-              );
-            })}
+          {/* Account Profile Selector */}
+          <div>
+            <label style={{ display: 'block', marginBottom: '8px', fontSize: '0.72rem', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              Active Account Profile
+            </label>
+            <div style={{ display: 'flex', gap: '10px' }}>
+              {accounts.map(acc => {
+                const isActive = selectedAccountId === acc.id;
+                return (
+                  <div 
+                    key={acc.id} 
+                    onClick={() => setSelectedAccountId(acc.id)}
+                    style={{
+                      flex: 1,
+                      position: 'relative',
+                      background: isActive ? 'linear-gradient(135deg, rgba(59, 130, 246, 0.16) 0%, rgba(37, 99, 235, 0.08) 100%)' : '#121a2c',
+                      border: isActive ? '2px solid #3b82f6' : '1px solid rgba(255, 255, 255, 0.08)',
+                      borderRadius: '10px',
+                      padding: '12px 14px',
+                      cursor: 'pointer',
+                      transition: 'all 0.2s ease',
+                      boxShadow: isActive ? '0 0 16px rgba(59, 130, 246, 0.2)' : 'none'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                      <span style={{ fontSize: '1.05rem', fontWeight: 800, color: '#f8fafc', fontFamily: 'JetBrains Mono, monospace' }}>
+                        {acc.ucc}
+                      </span>
+                      {isActive ? (
+                        <span style={{
+                          width: '18px', height: '18px',
+                          borderRadius: '50%', background: '#3b82f6',
+                          color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          fontSize: '12px', fontWeight: 'bold'
+                        }}>✓</span>
+                      ) : (
+                        <span style={{ width: '18px', height: '18px', borderRadius: '50%', border: '1px solid rgba(255,255,255,0.15)' }} />
+                      )}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: '#94a3b8', fontFamily: 'JetBrains Mono, monospace' }}>
+                      {acc.maskedMobile}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginTop: '6px' }}>
+                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10b981' }} />
+                      <span style={{ fontSize: '0.68rem', color: '#64748b' }}>Primary · Eq & F&O</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           {/* MPIN Input */}
           <div className="form-row">
-            <label style={{ color: '#94a3b8', fontSize: '0.8rem', fontWeight: '600' }}>MPIN</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <label>MPIN (6 DIGITS)</label>
+              <span style={{ fontSize: '0.7rem', color: '#64748b' }}>Account PIN</span>
+            </div>
             <input
               type="password"
               required
@@ -111,20 +166,21 @@ export function LoginPanel({ onLoggedIn }) {
               placeholder="••••••"
               maxLength="6"
               style={{
-                padding: '12px',
+                padding: '12px 14px',
                 fontSize: '1.1rem',
-                background: '#141c2e',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                color: '#fff',
-                borderRadius: '8px',
-                letterSpacing: '2px'
+                letterSpacing: '6px',
+                fontFamily: 'JetBrains Mono, monospace',
+                borderRadius: '8px'
               }}
             />
           </div>
 
           {/* TOTP Input */}
           <div className="form-row">
-            <label style={{ color: '#94a3b8', fontSize: '0.8rem', fontWeight: '600' }}>TOTP (Authenticator App)</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <label>TOTP (AUTHENTICATOR APP)</label>
+              <span style={{ fontSize: '0.7rem', color: '#64748b' }}>Time-based OTP</span>
+            </div>
             <input
               type="text"
               required
@@ -133,51 +189,71 @@ export function LoginPanel({ onLoggedIn }) {
               placeholder="123456"
               maxLength="6"
               style={{
-                padding: '12px',
+                padding: '12px 14px',
                 fontSize: '1.1rem',
-                background: '#141c2e',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                color: '#fff',
-                borderRadius: '8px',
-                letterSpacing: '4px',
-                fontWeight: 'bold'
+                letterSpacing: '6px',
+                fontWeight: 700,
+                fontFamily: 'JetBrains Mono, monospace',
+                borderRadius: '8px'
               }}
             />
           </div>
 
-          {/* LOGIN BUTTON */}
+          {/* Login Button */}
           <button 
             type="submit" 
             disabled={loading || !selectedAccountId || !mpin || !totp}
             style={{
-              marginTop: '8px',
+              marginTop: '6px',
               padding: '14px',
-              fontSize: '1rem',
-              fontWeight: 'bold',
+              fontSize: '0.95rem',
+              fontWeight: 800,
               color: '#ffffff',
               background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
               border: 'none',
-              borderRadius: '8px',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              boxShadow: '0 4px 14px rgba(16, 185, 129, 0.3)',
-              opacity: (loading || !selectedAccountId || !mpin || !totp) ? 0.6 : 1
+              borderRadius: '10px',
+              cursor: (loading || !selectedAccountId || !mpin || !totp) ? 'not-allowed' : 'pointer',
+              boxShadow: (loading || !selectedAccountId || !mpin || !totp) ? 'none' : '0 6px 20px -3px rgba(16, 185, 129, 0.4)',
+              opacity: (loading || !selectedAccountId || !mpin || !totp) ? 0.5 : 1,
+              transition: 'all 0.2s ease',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              letterSpacing: '0.04em'
             }}
           >
-            {loading ? "Authenticating..." : `LOGIN TO ${selectedAccount?.ucc || 'TERMINAL'}`}
+            {loading ? (
+              <>
+                <span className="pulse-dot" style={{ width: '8px', height: '8px' }} />
+                <span>AUTHENTICATING TELEMETRY...</span>
+              </>
+            ) : (
+              <>
+                <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>key</span>
+                <span>LOGIN TO {selectedAccount?.ucc || 'TERMINAL'}</span>
+              </>
+            )}
           </button>
         </form>
 
         {error && (
           <div style={{
             marginTop: '16px',
-            padding: '10px 12px',
-            background: 'rgba(239, 68, 68, 0.15)',
-            color: '#ef4444',
-            borderRadius: '6px',
-            fontSize: '0.85rem',
-            textAlign: 'center'
+            padding: '10px 14px',
+            background: 'rgba(239, 68, 68, 0.12)',
+            border: '1px solid rgba(239, 68, 68, 0.3)',
+            color: '#f87171',
+            borderRadius: '8px',
+            fontSize: '0.82rem',
+            textAlign: 'center',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px'
           }}>
-            ⚠️ {error}
+            <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>error</span>
+            <span>{error}</span>
           </div>
         )}
       </div>
