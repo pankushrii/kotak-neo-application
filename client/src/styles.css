@@ -87,27 +87,27 @@ button, .nav-item, .trade-cell, .tab-btn {
 .container {
   max-width: 800px;
   margin: 0 auto;
-  padding: 10px 12px;
+  padding: 6px 8px;
   width: 100%;
 }
 
 /* ==========================================================================
-   MOBILE TOP HEADER (COMPACT & CLEAN)
+   MINIMAL MOBILE TOP BAR (ONLY LOGGED-IN USER + TINY ICON ACTIONS)
    ========================================================================== */
 .app-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: rgba(10, 16, 29, 0.92);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  padding: 8px 12px;
-  padding-top: max(8px, env(safe-area-inset-top));
-  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(8, 14, 26, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  padding: 4px 12px;
+  padding-top: max(4px, env(safe-area-inset-top));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   position: sticky;
   top: 0;
   z-index: 1000;
-  height: 52px;
+  min-height: 40px;
 }
 
 .logo {
@@ -394,8 +394,8 @@ input:focus, select:focus, textarea:focus {
 }
 
 .chain-table-container {
-  max-height: calc(100vh - 300px);
-  min-height: 320px;
+  max-height: calc(100dvh - 200px);
+  min-height: 360px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
 }

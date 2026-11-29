@@ -4,16 +4,20 @@ import { PlaceOrderForm } from "./components/PlaceOrderForm";
 import { PositionsTable } from "./components/PositionsTable";
 import { OrdersTable } from "./components/OrdersTable";
 import { MultiLegAlgoPanel } from "./components/MultiLegAlgoPanel";
+import { usePwaInstall, InstallAppModal } from "./components/InstallPrompt";
 import { ApiClient, getErrorMessage } from "./apiClient";
 import "./styles.css";
 
 function App() {
   const [hasSession, setHasSession] = useState(false);
+  const [accountUcc, setAccountUcc] = useState("");
   const [loadingData, setLoadingData] = useState(false);
   const [positions, setPositions] = useState([]);
   const [orders, setOrders] = useState([]);
   const [activeTab, setActiveTab] = useState("trade");
   const [banner, setBanner] = useState({ text: "", type: "success" });
+  const [showInstallModal, setShowInstallModal] = useState(false);
+  const { canInstall, isInstalled, isIos, promptInstall } = usePwaInstall();
 
   const showBanner = (text, type = "success", duration = 3500) => {
     setBanner({ text, type });
@@ -24,8 +28,10 @@ function App() {
     try {
       const s = await ApiClient.getSession();
       setHasSession(!!s.hasSession);
+      setAccountUcc(s.ucc || (s.accountId === "2" ? "X0FFV" : "YIVKF"));
     } catch (err) {
       setHasSession(false);
+      setAccountUcc("");
     }
   };
 
@@ -75,46 +81,76 @@ function App() {
   return (
     <div className="app-container">
       
-      {/* COMPACT MOBILE APP HEADER */}
+      {/* MINIMAL 1-LINE HEADER: ONLY LOGGED-IN ACCOUNT + TINY ICON ACTIONS */}
       <header className="app-header">
-        <div className="logo">
-          <div className="logo-badge">
-            <span className="material-symbols-outlined" style={{ fontSize: '18px', color: '#fbbf24' }}>bolt</span>
-          </div>
-          <h1>
-            Trading Terminal
-            <span className="version-tag">v2.4 PRO</span>
-          </h1>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+          {hasSession ? (
+            <>
+              <span className="pulse-dot" style={{ color: "#10b981" }} />
+              <span className="mono" style={{ fontSize: "0.82rem", fontWeight: 800, color: "#f8fafc", letterSpacing: "0.06em" }}>
+                {accountUcc || "LIVE"}
+              </span>
+              <span style={{
+                fontSize: "0.62rem",
+                fontWeight: 700,
+                color: "#34d399",
+                background: "rgba(16, 185, 129, 0.12)",
+                border: "1px solid rgba(16, 185, 129, 0.3)",
+                padding: "1px 6px",
+                borderRadius: "4px",
+                fontFamily: "JetBrains Mono, monospace"
+              }}>
+                LIVE
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="pulse-dot" style={{ color: "#ef4444" }} />
+              <span className="mono" style={{ fontSize: "0.78rem", fontWeight: 700, color: "#94a3b8" }}>
+                OFFLINE
+              </span>
+            </>
+          )}
         </div>
 
-        <div className="header-actions">
-          {hasSession && (
-            <button 
-              className="header-refresh-btn" 
-              onClick={refreshData} 
-              disabled={loadingData}
-              title="Refresh Telemetry"
+        <div className="header-actions" style={{ gap: "6px" }}>
+          {!isInstalled && (
+            <button
+              className="header-refresh-btn"
+              onClick={() => (canInstall ? promptInstall() : setShowInstallModal(true))}
+              style={{
+                padding: "4px 8px",
+                minHeight: "28px",
+                background: "rgba(59, 130, 246, 0.14)",
+                borderColor: "rgba(59, 130, 246, 0.35)",
+                color: "#60a5fa",
+              }}
+              title="Install App to Home Screen"
             >
-              <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>sync</span>
-              <span>{loadingData ? "Sync..." : "Sync"}</span>
+              <span className="material-symbols-outlined" style={{ fontSize: "15px" }}>download</span>
             </button>
           )}
 
-          {hasSession ? (
+          {hasSession && (
             <>
-              <div className="status-badge online">
-                <span className="pulse-dot" />
-                <span>LIVE</span>
-              </div>
-              <button className="logout-btn" onClick={handleLogout} title="Logout">
-                <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>logout</span>
+              <button 
+                className="header-refresh-btn" 
+                onClick={refreshData} 
+                disabled={loadingData}
+                style={{ padding: "4px 8px", minHeight: "28px" }}
+                title="Refresh Telemetry"
+              >
+                <span className={`material-symbols-outlined ${loadingData ? "animate-spin" : ""}`} style={{ fontSize: "15px" }}>sync</span>
+              </button>
+              <button
+                className="logout-btn"
+                onClick={handleLogout}
+                style={{ padding: "4px 8px", minHeight: "28px" }}
+                title="Logout"
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: "15px" }}>logout</span>
               </button>
             </>
-          ) : (
-            <div className="status-badge offline">
-              <span className="pulse-dot" />
-              <span>OFFLINE</span>
-            </div>
           )}
         </div>
       </header>
@@ -208,6 +244,14 @@ function App() {
           </button>
         </nav>
       )}
+
+      <InstallAppModal
+        isOpen={showInstallModal}
+        onClose={() => setShowInstallModal(false)}
+        isIos={isIos}
+        canInstall={canInstall}
+        onInstall={promptInstall}
+      />
 
     </div>
   );

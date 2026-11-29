@@ -276,7 +276,12 @@ app.post("/api/auth/logout", (req, res) => {
 
 app.get("/api/auth/session", (req, res) => {
   const s = getSessionFromReq(req);
-  res.json({ hasSession: !!(s.sessionToken && s.baseUrl), accountId: s.accountId });
+  const cfg = apiConfigs[s.accountId] || apiConfigs["1"];
+  res.json({
+    hasSession: !!(s.sessionToken && s.baseUrl),
+    accountId: s.accountId,
+    ucc: cfg?.ucc || s.accountId
+  });
 });
 
 // 🎯 GET /api/option-chain (With Logging & ?force=true override)

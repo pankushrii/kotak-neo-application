@@ -18,6 +18,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   const [isFetchingLtp, setIsFetchingLtp] = useState(false);
 
   const atmRowRef = useRef(null);
+  const chainContainerRef = useRef(null);
   const lastFetchedChainRef = useRef({ index: null, spot: 0 });
 
   // Fetch Real-time Spot
@@ -126,10 +127,13 @@ export function PlaceOrderForm({ onOrderPlaced }) {
     return () => clearInterval(interval);
   }, [activeExpiry, chainData]);
 
-  // Auto-scroll to ATM Strike on open
+  // Auto-scroll ONLY the option chain container to ATM Strike (never the outer window)
   useEffect(() => {
-    if (atmRowRef.current) {
-      atmRowRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    const container = chainContainerRef.current;
+    const row = atmRowRef.current;
+    if (container && row) {
+      const targetTop = row.offsetTop - container.clientHeight / 2 + row.clientHeight / 2;
+      container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
     }
   }, [chainData, activeExpiry, spotPrice]);
 
@@ -262,84 +266,99 @@ export function PlaceOrderForm({ onOrderPlaced }) {
   const uniqueExpiries = [...new Set(chainData.map(o => new Date(o.dateObj).getTime()))].sort((a, b) => a - b);
 
   return (
-    <div style={{ paddingBottom: basket.length > 0 ? "80px" : "10px" }}>
+    <div style={{ paddingBottom: basket.length > 0 ? "76px" : "6px" }}>
       
-      {/* COMPACT SPOT & TICKER CARD */}
-      <div className="card" style={{ padding: "12px 14px", marginBottom: "10px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          
-          {/* Index Selector Tabs */}
-          <div style={{ display: "flex", gap: "6px" }}>
-            {["NIFTY", "BANKNIFTY", "SENSEX"].map(idx => (
+      {/* STITCH COMPACT INSTRUMENT & SPOT STATUS BAR */}
+      <div style={{
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        padding: "6px 8px",
+        background: "#091120",
+        border: "1px solid rgba(255,255,255,0.06)",
+        borderTopLeftRadius: "10px",
+        borderTopRightRadius: "10px",
+      }}>
+        {/* Segmented Index Pills */}
+        <div style={{
+          display: "flex",
+          background: "#050912",
+          padding: "2px",
+          borderRadius: "7px",
+          border: "1px solid #17253d",
+          gap: "2px"
+        }}>
+          {["NIFTY", "BANKNIFTY", "SENSEX"].map(idx => {
+            const active = optionIndex === idx;
+            return (
               <button
                 key={idx}
                 onClick={() => setOptionIndex(idx)}
                 style={{
-                  background: optionIndex === idx ? "linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)" : "rgba(255,255,255,0.05)",
-                  color: optionIndex === idx ? "#fff" : "#94a3b8",
-                  border: optionIndex === idx ? "1px solid #3b82f6" : "1px solid rgba(255,255,255,0.08)",
-                  borderRadius: "8px",
-                  padding: "6px 12px",
-                  fontSize: "0.78rem",
-                  fontWeight: 800,
+                  background: active ? "#1e2e4a" : "transparent",
+                  color: active ? "#60a5fa" : "#94a3b8",
+                  border: "none",
+                  borderRadius: "5px",
+                  padding: "4px 9px",
+                  fontSize: "0.7rem",
+                  fontWeight: active ? 800 : 600,
                   fontFamily: "JetBrains Mono, monospace"
                 }}
               >
                 {idx}
               </button>
-            ))}
-          </div>
+            );
+          })}
+        </div>
 
-          {/* Real-time Spot Telemetry */}
-          <div style={{ textAlign: "right", display: "flex", alignItems: "center", gap: "8px" }}>
-            <div>
-              <div style={{ fontSize: "0.65rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>SPOT</div>
-              <div style={{ fontSize: "1.05rem", fontWeight: 900, color: "#34d399", fontFamily: "JetBrains Mono, monospace" }}>
-                {isFetchingSpot ? "..." : spotPrice ? `₹${Number(spotPrice).toFixed(1)}` : "—"}
-              </div>
-            </div>
-            <button
-              onClick={() => {
-                fetchRealTimeSpot(optionIndex);
-                if (activeExpiry && chainData.length > 0) {
-                  const currentExpiryContracts = chainData.filter(
-                    item => new Date(item.dateObj).getTime() === activeExpiry
-                  );
-                  fetchOptionQuotes(currentExpiryContracts);
-                }
-              }}
-              disabled={isFetchingSpot || isFetchingLtp}
-              style={{
-                background: "rgba(255,255,255,0.05)",
-                border: "1px solid rgba(255,255,255,0.1)",
-                color: "#94a3b8",
-                width: "32px",
-                height: "32px",
-                borderRadius: "8px",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center"
-              }}
-              title="Sync Spot & Option Chain Prices"
-            >
-              <span className={`material-symbols-outlined ${isFetchingSpot || isFetchingLtp ? "animate-spin" : ""}`} style={{ fontSize: "16px" }}>refresh</span>
-            </button>
+        {/* Live Spot + Quick Sync */}
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: "4px" }}>
+            <span style={{ fontSize: "0.6rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>SPOT</span>
+            <span style={{ fontSize: "0.88rem", fontWeight: 800, color: "#f8fafc", fontFamily: "JetBrains Mono, monospace" }}>
+              {isFetchingSpot ? "..." : spotPrice ? Number(spotPrice).toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 2 }) : "—"}
+            </span>
           </div>
+          <button
+            onClick={() => {
+              fetchRealTimeSpot(optionIndex);
+              if (activeExpiry && chainData.length > 0) {
+                const currentExpiryContracts = chainData.filter(
+                  item => new Date(item.dateObj).getTime() === activeExpiry
+                );
+                fetchOptionQuotes(currentExpiryContracts);
+              }
+            }}
+            disabled={isFetchingSpot || isFetchingLtp}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "#64748b",
+              padding: "2px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center"
+            }}
+            title="Sync Spot & Option Prices"
+          >
+            <span className={`material-symbols-outlined ${isFetchingSpot || isFetchingLtp ? "animate-spin" : ""}`} style={{ fontSize: "15px" }}>refresh</span>
+          </button>
         </div>
       </div>
 
-      {/* OPTION CHAIN TABLE (OPTIMIZED FOR 100% THUMB TAP) */}
-      <div className="option-chain-ui">
+      {/* STITCH FULL-BLEED OPTION CHAIN */}
+      <div className="option-chain-ui" style={{ borderTopLeftRadius: 0, borderTopRightRadius: 0, borderTop: "none" }}>
         
-        {/* Expiry Date Horizontal Scroller */}
-        <div className="expiry-tabs">
+        {/* Compact Expiry Row */}
+        <div className="expiry-tabs" style={{ padding: "5px 8px", gap: "6px" }}>
           {uniqueExpiries.map(timestamp => {
-            const dateStr = new Date(timestamp).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+            const dateStr = new Date(timestamp).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }).toUpperCase();
             const isActive = activeExpiry === timestamp;
             return (
               <button
                 key={timestamp}
                 className={`tab-btn ${isActive ? "active" : ""}`}
+                style={{ padding: "4px 10px", minHeight: "28px", fontSize: "0.7rem", fontFamily: "JetBrains Mono, monospace" }}
                 onClick={() => setActiveExpiry(timestamp)}
               >
                 {dateStr}
@@ -349,7 +368,7 @@ export function PlaceOrderForm({ onOrderPlaced }) {
         </div>
 
         {/* Chain Table with Sticky Header */}
-        <div className="chain-table-container">
+        <div className="chain-table-container" ref={chainContainerRef}>
           {isLoadingChain && sortedStrikes.length === 0 ? (
             <div style={{ padding: "48px 16px", textAlign: "center", color: "#94a3b8" }}>
               <span className="pulse-dot" style={{ width: "10px", height: "10px", margin: "0 auto 10px" }} />
@@ -365,8 +384,14 @@ export function PlaceOrderForm({ onOrderPlaced }) {
               </tr>
             </thead>
             <tbody>
-              {sortedStrikes.map((sObj) => {
+              {sortedStrikes.map((sObj, idx) => {
                 const isAtm = sObj.strike === atmStrike;
+                const nextStrike = sortedStrikes[idx + 1]?.strike;
+                const showSpotDividerHere =
+                  spotPrice &&
+                  sObj.strike <= spotPrice &&
+                  (nextStrike === undefined || nextStrike > spotPrice);
+
                 const ceLeg = basket.find(b => b.trading_symbol === sObj.CE?.trdSymbol);
                 const peLeg = basket.find(b => b.trading_symbol === sObj.PE?.trdSymbol);
 
@@ -394,8 +419,8 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                 });
 
                 return (
+                  <React.Fragment key={sObj.strike}>
                   <tr 
-                    key={sObj.strike} 
                     ref={isAtm ? atmRowRef : null}
                     style={{
                       background: isAtm ? "rgba(59, 130, 246, 0.12)" : "transparent",
@@ -493,6 +518,34 @@ export function PlaceOrderForm({ onOrderPlaced }) {
                       ) : "—"}
                     </td>
                   </tr>
+                  {showSpotDividerHere && (
+                    <tr>
+                      <td colSpan={3} style={{ padding: "2px 0", background: "#070d18", position: "relative" }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", position: "relative" }}>
+                          <div style={{ position: "absolute", left: 0, right: 0, height: "1px", background: "rgba(59, 130, 246, 0.45)" }} />
+                          <div style={{
+                            position: "relative",
+                            padding: "2px 12px",
+                            borderRadius: "999px",
+                            background: "#122b52",
+                            border: "1px solid rgba(96, 165, 250, 0.75)",
+                            color: "#bfdbfe",
+                            fontSize: "0.66rem",
+                            fontWeight: 800,
+                            fontFamily: "JetBrains Mono, monospace",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "6px",
+                            boxShadow: "0 0 12px rgba(59, 130, 246, 0.35)"
+                          }}>
+                            <span className="pulse-dot" style={{ width: "6px", height: "6px", color: "#60a5fa" }} />
+                            <span>SPOT {Number(spotPrice).toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 2 })}</span>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 );
               })}
             </tbody>
