@@ -70,6 +70,18 @@ export const ApiClient = {
     return api.get("/market/ticker").then((r) => r.data);
   },
 
+  getAlerts() {
+    return api.get("/alerts").then((r) => r.data);
+  },
+
+  syncAlerts(alerts, ntfyTopic) {
+    return api.post("/alerts/sync", { alerts, ntfyTopic }).then((r) => r.data);
+  },
+
+  testPushAlert(topic) {
+    return api.post("/alerts/test-push", { topic }).then((r) => r.data);
+  },
+
   getPrice(pSymbol, seg = "nse_fo") {
     return api.get("/get-ltp", { params: { pSymbol, exchange: seg } }).then((r) => r.data);
   },

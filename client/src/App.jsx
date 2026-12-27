@@ -1,12 +1,25 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { LoginPanel } from "./components/LoginPanel";
 import { PlaceOrderForm } from "./components/PlaceOrderForm";
 import { PositionsTable } from "./components/PositionsTable";
 import { OrdersTable } from "./components/OrdersTable";
 import { MultiLegAlgoPanel } from "./components/MultiLegAlgoPanel";
+import { AlertsPanel } from "./components/AlertsPanel";
 import { usePwaInstall, InstallAppModal } from "./components/InstallPrompt";
 import { ApiClient, getErrorMessage } from "./apiClient";
+import { playAlertChime, showBrowserNotification } from "./utils/notify";
 import "./styles.css";
+
+const ALERTS_STORAGE_KEY = "neo_price_alerts";
+const NTFY_STORAGE_KEY = "neo_ntfy_topic";
+
+function loadStoredAlerts() {
+  try {
+    return JSON.parse(localStorage.getItem(ALERTS_STORAGE_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
 
 function App() {
   const [hasSession, setHasSession] = useState(false);
@@ -17,14 +30,70 @@ function App() {
   const [activeTab, setActiveTab] = useState("trade");
   const [selectedIndex, setSelectedIndex] = useState("NIFTY");
   const [ticker, setTicker] = useState({ NIFTY: null, BANKNIFTY: null, SENSEX: null });
+  const [alerts, setAlerts] = useState(loadStoredAlerts);
+  const [ntfyTopic, setNtfyTopic] = useState(() => localStorage.getItem(NTFY_STORAGE_KEY) || "");
+  const alertsRef = useRef(alerts);
   const [banner, setBanner] = useState({ text: "", type: "success" });
   const [showInstallModal, setShowInstallModal] = useState(false);
   const { canInstall, isInstalled, isIos, promptInstall } = usePwaInstall();
 
+  useEffect(() => {
+    alertsRef.current = alerts;
+    localStorage.setItem(ALERTS_STORAGE_KEY, JSON.stringify(alerts));
+  }, [alerts]);
+
+  useEffect(() => {
+    localStorage.setItem(NTFY_STORAGE_KEY, ntfyTopic);
+  }, [ntfyTopic]);
+
+  const evaluateClientAlerts = (liveTicker) => {
+    const currentAlerts = alertsRef.current;
+    if (!currentAlerts || currentAlerts.length === 0) return;
+    const now = Date.now();
+    let changed = false;
+
+    const updated = currentAlerts.map((a) => {
+      if (!a.active) return a;
+      const quote = liveTicker?.[a.symbol];
+      if (!quote || !quote.ltp) return a;
+
+      const ltp = Number(quote.ltp);
+      const target = Number(a.targetPrice);
+      const hit = (a.condition === "ABOVE" && ltp >= target) || (a.condition === "BELOW" && ltp <= target);
+      if (!hit) return a;
+      if (a.repeat && a.lastTriggeredAt && now - a.lastTriggeredAt < 60000) return a;
+
+      changed = true;
+      const dirText = a.condition === "ABOVE" ? "above" : "below";
+      const title = `🔔 ${a.symbol} Alert Triggered`;
+      const body = `${a.symbol} moved ${dirText} ${target} (LTP: ₹${ltp.toLocaleString("en-IN")})${a.note ? ` — ${a.note}` : ""}`;
+
+      playAlertChime();
+      showBrowserNotification(title, body);
+      showBanner(body, "success", 6000);
+
+      return {
+        ...a,
+        active: a.repeat ? true : false,
+        lastTriggeredAt: now,
+        triggeredPrice: ltp,
+        triggeredAt: new Date(now).toISOString(),
+      };
+    });
+
+    if (changed) {
+      setAlerts(updated);
+      ApiClient.syncAlerts(updated, ntfyTopic).catch(() => {});
+    }
+  };
+
   const refreshTicker = async () => {
     try {
       const data = await ApiClient.getTicker();
-      if (data) setTicker(data);
+      if (data) {
+        setTicker(data);
+        evaluateClientAlerts(data);
+      }
     } catch {
       // silent background tick error
     }
@@ -275,6 +344,17 @@ function App() {
             {activeTab === "orders" && (
               <OrdersTable orders={orders} loading={loadingData} onRefresh={refreshData} />
             )}
+
+            {activeTab === "alerts" && (
+              <AlertsPanel
+                alerts={alerts}
+                setAlerts={setAlerts}
+                ntfyTopic={ntfyTopic}
+                setNtfyTopic={setNtfyTopic}
+                ticker={ticker}
+                onShowToast={showBanner}
+              />
+            )}
           </>
         )}
       </main>
@@ -303,7 +383,7 @@ function App() {
             onClick={() => setActiveTab("positions")}
           >
             <span className="material-symbols-outlined">account_balance_wallet</span>
-            <span>Positions {openPositionsCount > 0 ? `(${openPositionsCount})` : ''}</span>
+            <span>Pos {openPositionsCount > 0 ? `(${openPositionsCount})` : ''}</span>
           </button>
 
           <button
@@ -312,6 +392,14 @@ function App() {
           >
             <span className="material-symbols-outlined">receipt_long</span>
             <span>Orders {orders.length > 0 ? `(${orders.length})` : ''}</span>
+          </button>
+
+          <button
+            className={`nav-item ${activeTab === "alerts" ? "active" : ""}`}
+            onClick={() => setActiveTab("alerts")}
+          >
+            <span className="material-symbols-outlined">notifications</span>
+            <span>Alerts {alerts.filter(a => a.active).length > 0 ? `(${alerts.filter(a => a.active).length})` : ''}</span>
           </button>
         </nav>
       )}

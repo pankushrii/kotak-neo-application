@@ -18,6 +18,12 @@ const {
   getAuthHeaders,
   getBaseUrl,
 } = require("./marketDataService");
+const {
+  getAlertsState,
+  syncAlertsState,
+  evaluateAlertsAgainstTicker,
+  sendNtfyPush,
+} = require("./alertService");
 const algoRoutes = require("./algoRoutes");
 
 const app = express();
@@ -141,10 +147,34 @@ app.get("/api/market/ticker", async (req, res) => {
   try {
     const session = getSessionFromReq(req);
     const ticker = await getTickerSnapshot(session);
-    res.json(ticker);
+    const triggeredAlerts = evaluateAlertsAgainstTicker(ticker);
+    res.json({ ...ticker, triggeredAlerts });
   } catch (err) {
     return sendApiError(res, err, 500);
   }
+});
+
+// ============================================================================
+// PRICE ALERTS & NOTIFICATION SERVICE
+// ============================================================================
+app.get("/api/alerts", (req, res) => {
+  res.json(getAlertsState());
+});
+
+app.post("/api/alerts/sync", (req, res) => {
+  const { alerts, ntfyTopic } = req.body || {};
+  const state = syncAlertsState({ alerts, ntfyTopic });
+  res.json({ success: true, ...state });
+});
+
+app.post("/api/alerts/test-push", async (req, res) => {
+  const { topic } = req.body || {};
+  const result = await sendNtfyPush({
+    topic,
+    title: "Neo Trader Test Alert",
+    message: "Notifications are active for NIFTY, BANKNIFTY & SENSEX!",
+  });
+  res.json(result);
 });
 
 // Native Expiries List
