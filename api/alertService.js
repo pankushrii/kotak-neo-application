@@ -10,7 +10,6 @@ let store = {
   ntfyTopic: "",
 };
 
-// Load persisted alerts on startup
 try {
   if (fs.existsSync(ALERTS_DISK_PATH)) {
     const raw = JSON.parse(fs.readFileSync(ALERTS_DISK_PATH, "utf8"));
@@ -30,7 +29,7 @@ function persist() {
   }
 }
 
-async function sendNtfyPush({ topic, title, message, priority = "high" }) {
+async function sendNtfyPush({ topic, title, message, priority = "urgent" }) {
   const cleanTopic = String(topic || store.ntfyTopic || "").trim();
   if (!cleanTopic) return { sent: false, reason: "No ntfy topic configured" };
 
@@ -39,7 +38,7 @@ async function sendNtfyPush({ topic, title, message, priority = "high" }) {
       headers: {
         Title: title || "Kotak Neo Alert",
         Priority: priority,
-        Tags: "chart_with_upwards_trend,bell",
+        Tags: "rotating_light,chart_with_upwards_trend",
       },
       timeout: 5000,
     });
@@ -65,30 +64,65 @@ function syncAlertsState({ alerts, ntfyTopic }) {
   return store;
 }
 
+function checkCondition(alert, ltp) {
+  if (alert.condition === "ABOVE") {
+    return ltp >= Number(alert.targetPrice);
+  }
+  if (alert.condition === "BELOW") {
+    return ltp <= Number(alert.targetPrice);
+  }
+  if (alert.condition === "RANGE") {
+    const base = Number(alert.basePrice);
+    const pts = Number(alert.rangePoints);
+    if (!base || !pts) return false;
+    return ltp >= base + pts || ltp <= base - pts;
+  }
+  return false;
+}
+
+function formatAlertMessage(alert, ltp) {
+  if (alert.condition === "RANGE") {
+    const base = Number(alert.basePrice);
+    const diff = ltp - base;
+    const dir = diff >= 0 ? `+${diff.toFixed(1)}` : diff.toFixed(1);
+    return `${alert.symbol} moved ±${alert.rangePoints} pts (${dir} from ${base.toLocaleString("en-IN")} → LTP ₹${ltp.toLocaleString("en-IN")})${alert.note ? ` — ${alert.note}` : ""}`;
+  }
+  const dir = alert.condition === "ABOVE" ? "crossed above" : "dropped below";
+  return `${alert.symbol} ${dir} ${Number(alert.targetPrice).toLocaleString("en-IN")} (LTP: ₹${ltp.toLocaleString("en-IN")})${alert.note ? ` — ${alert.note}` : ""}`;
+}
+
 function evaluateAlertsAgainstTicker(ticker) {
   if (!ticker || store.alerts.length === 0) return [];
   const triggered = [];
   const now = Date.now();
 
   store.alerts = store.alerts.map((alert) => {
-    if (!alert.active) return alert;
     const quote = ticker[alert.symbol];
-    if (!quote || !quote.ltp) return alert;
+    const ltp = quote?.ltp ? Number(quote.ltp) : 0;
 
-    const ltp = Number(quote.ltp);
-    const target = Number(alert.targetPrice);
-    let hit = false;
+    // If already triggered & unacknowledged -> keep ringing every 15s on ntfy until acknowledged
+    if (alert.ringing && !alert.acknowledged) {
+      if (store.ntfyTopic && (!alert.lastNtfyAt || now - alert.lastNtfyAt >= 15000)) {
+        const msg = formatAlertMessage(alert, ltp || alert.triggeredPrice);
+        sendNtfyPush({
+          topic: store.ntfyTopic,
+          title: `🚨 ACK REQUIRED: ${alert.symbol} Alert`,
+          message: msg,
+        }).catch(() => {});
+        return { ...alert, lastNtfyAt: now };
+      }
+      return alert;
+    }
 
-    if (alert.condition === "ABOVE" && ltp >= target) hit = true;
-    if (alert.condition === "BELOW" && ltp <= target) hit = true;
+    if (!alert.active || !ltp) return alert;
+    if (!checkCondition(alert, ltp)) return alert;
 
-    if (!hit) return alert;
-
-    // Cooldown check for repeating alerts (60s)
+    // Cooldown for repeating alerts after ack
     if (alert.repeat && alert.lastTriggeredAt && now - alert.lastTriggeredAt < 60000) {
       return alert;
     }
 
+    const msg = formatAlertMessage(alert, ltp);
     const event = {
       ...alert,
       triggeredPrice: ltp,
@@ -97,18 +131,20 @@ function evaluateAlertsAgainstTicker(ticker) {
     triggered.push(event);
 
     if (store.ntfyTopic) {
-      const dir = alert.condition === "ABOVE" ? "crossed above" : "dropped below";
       sendNtfyPush({
         topic: store.ntfyTopic,
-        title: `${alert.symbol} Alert Triggered`,
-        message: `${alert.symbol} ${dir} ${target} (LTP: ₹${ltp.toLocaleString("en-IN")})${alert.note ? ` — ${alert.note}` : ""}`,
+        title: `🚨 ${alert.symbol} Alert Triggered`,
+        message: msg,
       }).catch(() => {});
     }
 
     return {
       ...alert,
-      active: alert.repeat ? true : false,
+      active: false,
+      ringing: true,
+      acknowledged: false,
       lastTriggeredAt: now,
+      lastNtfyAt: now,
       triggeredPrice: ltp,
       triggeredAt: event.triggeredAt,
     };

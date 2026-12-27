@@ -46,6 +46,16 @@ function App() {
     localStorage.setItem(NTFY_STORAGE_KEY, ntfyTopic);
   }, [ntfyTopic]);
 
+  const formatAlertBody = (a, ltp) => {
+    if (a.condition === "RANGE") {
+      const diff = ltp - Number(a.basePrice);
+      const sign = diff >= 0 ? `+${diff.toFixed(1)}` : diff.toFixed(1);
+      return `${a.symbol} moved ±${a.rangePoints} pts (${sign} → ₹${ltp.toLocaleString("en-IN")})${a.note ? ` — ${a.note}` : ""}`;
+    }
+    const dirText = a.condition === "ABOVE" ? "above" : "below";
+    return `${a.symbol} moved ${dirText} ${Number(a.targetPrice).toLocaleString("en-IN")} (LTP: ₹${ltp.toLocaleString("en-IN")})${a.note ? ` — ${a.note}` : ""}`;
+  };
+
   const evaluateClientAlerts = (liveTicker) => {
     const currentAlerts = alertsRef.current;
     if (!currentAlerts || currentAlerts.length === 0) return;
@@ -53,28 +63,33 @@ function App() {
     let changed = false;
 
     const updated = currentAlerts.map((a) => {
-      if (!a.active) return a;
+      if (!a.active || a.ringing) return a;
       const quote = liveTicker?.[a.symbol];
       if (!quote || !quote.ltp) return a;
 
       const ltp = Number(quote.ltp);
-      const target = Number(a.targetPrice);
-      const hit = (a.condition === "ABOVE" && ltp >= target) || (a.condition === "BELOW" && ltp <= target);
+      let hit = false;
+      if (a.condition === "ABOVE") hit = ltp >= Number(a.targetPrice);
+      else if (a.condition === "BELOW") hit = ltp <= Number(a.targetPrice);
+      else if (a.condition === "RANGE") {
+        const base = Number(a.basePrice);
+        const pts = Number(a.rangePoints);
+        hit = base > 0 && pts > 0 && (ltp >= base + pts || ltp <= base - pts);
+      }
+
       if (!hit) return a;
       if (a.repeat && a.lastTriggeredAt && now - a.lastTriggeredAt < 60000) return a;
 
       changed = true;
-      const dirText = a.condition === "ABOVE" ? "above" : "below";
-      const title = `🔔 ${a.symbol} Alert Triggered`;
-      const body = `${a.symbol} moved ${dirText} ${target} (LTP: ₹${ltp.toLocaleString("en-IN")})${a.note ? ` — ${a.note}` : ""}`;
-
+      const body = formatAlertBody(a, ltp);
       playAlertChime();
-      showBrowserNotification(title, body);
-      showBanner(body, "success", 6000);
+      showBrowserNotification(`🚨 ${a.symbol} Alert Triggered`, body);
 
       return {
         ...a,
-        active: a.repeat ? true : false,
+        active: false,
+        ringing: true,
+        acknowledged: false,
         lastTriggeredAt: now,
         triggeredPrice: ltp,
         triggeredAt: new Date(now).toISOString(),
@@ -86,6 +101,55 @@ function App() {
       ApiClient.syncAlerts(updated, ntfyTopic).catch(() => {});
     }
   };
+
+  const acknowledgeAlert = (id) => {
+    const updated = alerts.map((a) => {
+      if (a.id !== id) return a;
+      const freshSpot = ticker?.[a.symbol]?.ltp;
+      return {
+        ...a,
+        ringing: false,
+        acknowledged: true,
+        active: a.repeat ? true : false,
+        ...(a.repeat && a.condition === "RANGE" && freshSpot ? { basePrice: Number(freshSpot) } : {}),
+      };
+    });
+    setAlerts(updated);
+    ApiClient.syncAlerts(updated, ntfyTopic).catch(() => {});
+  };
+
+  const acknowledgeAllAlerts = () => {
+    const updated = alerts.map((a) => {
+      if (!a.ringing) return a;
+      const freshSpot = ticker?.[a.symbol]?.ltp;
+      return {
+        ...a,
+        ringing: false,
+        acknowledged: true,
+        active: a.repeat ? true : false,
+        ...(a.repeat && a.condition === "RANGE" && freshSpot ? { basePrice: Number(freshSpot) } : {}),
+      };
+    });
+    setAlerts(updated);
+    ApiClient.syncAlerts(updated, ntfyTopic).catch(() => {});
+  };
+
+  // Continuous chime + periodic OS notification while ANY alert is ringing & unacknowledged
+  const ringingAlerts = alerts.filter((a) => a.ringing && !a.acknowledged);
+  useEffect(() => {
+    if (ringingAlerts.length === 0) return;
+    let tick = 0;
+    const loop = setInterval(() => {
+      tick++;
+      playAlertChime();
+      if (tick % 4 === 0) {
+        const first = ringingAlerts[0];
+        const ltp = ticker?.[first.symbol]?.ltp || first.triggeredPrice || 0;
+        showBrowserNotification(`🚨 ACK REQUIRED: ${first.symbol}`, formatAlertBody(first, ltp));
+      }
+    }, 3500);
+    return () => clearInterval(loop);
+  }, [ringingAlerts.length]);
 
   const refreshTicker = async () => {
     try {
@@ -294,6 +358,52 @@ function App() {
 
       {/* MAIN VIEWPORT */}
       <main className="main-content container">
+        {/* CONTINUOUS GLOBAL RINGING ALERT BANNER (STAYS UNTIL ACKNOWLEDGED) */}
+        {ringingAlerts.length > 0 && (
+          <div
+            style={{
+              background: "linear-gradient(135deg, rgba(239, 68, 68, 0.25) 0%, #1c0b13 100%)",
+              border: "1px solid #ef4444",
+              borderRadius: "12px",
+              padding: "10px 12px",
+              marginBottom: "10px",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "10px",
+              boxShadow: "0 0 20px rgba(239, 68, 68, 0.35)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+              <span className="pulse-dot" style={{ color: "#ef4444", width: "8px", height: "8px", flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: "0.78rem", fontWeight: 900, color: "#fca5a5" }}>
+                  🚨 {ringingAlerts[0].symbol} ALERT ({ringingAlerts.length})
+                </div>
+                <div style={{ fontSize: "0.72rem", color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {formatAlertBody(ringingAlerts[0], ringingAlerts[0].triggeredPrice || 0)}
+                </div>
+              </div>
+            </div>
+            <button
+              onClick={() => (ringingAlerts.length > 1 ? acknowledgeAllAlerts() : acknowledgeAlert(ringingAlerts[0].id))}
+              style={{
+                background: "linear-gradient(135deg, #10b981 0%, #059669 100%)",
+                color: "#fff",
+                border: "none",
+                borderRadius: "8px",
+                padding: "7px 12px",
+                fontWeight: 900,
+                fontSize: "0.74rem",
+                whiteSpace: "nowrap",
+                flexShrink: 0,
+              }}
+            >
+              ✓ ACK
+            </button>
+          </div>
+        )}
+
         {banner.text && (
           <div className={`message ${banner.type === "error" ? "error" : "success"}`} style={{ marginBottom: '12px' }}>
             <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
@@ -352,6 +462,8 @@ function App() {
                 ntfyTopic={ntfyTopic}
                 setNtfyTopic={setNtfyTopic}
                 ticker={ticker}
+                onAcknowledge={acknowledgeAlert}
+                onAcknowledgeAll={acknowledgeAllAlerts}
                 onShowToast={showBanner}
               />
             )}
@@ -397,9 +509,14 @@ function App() {
           <button
             className={`nav-item ${activeTab === "alerts" ? "active" : ""}`}
             onClick={() => setActiveTab("alerts")}
+            style={ringingAlerts.length > 0 ? { color: "#f87171" } : undefined}
           >
-            <span className="material-symbols-outlined">notifications</span>
-            <span>Alerts {alerts.filter(a => a.active).length > 0 ? `(${alerts.filter(a => a.active).length})` : ''}</span>
+            <span className="material-symbols-outlined">
+              {ringingAlerts.length > 0 ? "notifications_active" : "notifications"}
+            </span>
+            <span>
+              Alerts {ringingAlerts.length > 0 ? `(${ringingAlerts.length}!)` : alerts.filter(a => a.active).length > 0 ? `(${alerts.filter(a => a.active).length})` : ''}
+            </span>
           </button>
         </nav>
       )}
